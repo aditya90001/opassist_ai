@@ -10,12 +10,23 @@ from pydantic import BaseModel, Field
 
 from graph import rag_graph
 from ingest import ingest_documents, LOADERS
+from vector_db import get_collection
 
 app = FastAPI(title="RAG Backend API")
 
 # Folder where uploaded files are saved before ingestion
 UPLOAD_DIR = Path(__file__).parent / "data"
 UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+
+
+@app.on_event("startup")
+def seed_chromadb_if_empty():
+    """Auto-ingest sample docs in backend/data when ChromaDB is empty (e.g. Render free tier)."""
+    try:
+        if get_collection().count() == 0 and any(UPLOAD_DIR.iterdir()):
+            ingest_documents(str(UPLOAD_DIR))
+    except Exception as exc:
+        print(f"[startup] Auto-ingest skipped: {exc}")
 
 app.add_middleware(
     CORSMiddleware,
