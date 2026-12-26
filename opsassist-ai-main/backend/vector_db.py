@@ -19,10 +19,15 @@ class _LightweightONNXEmbeddings:
     def embed_query(self, text: str) -> list[float]:
         return [float(x) for x in self._get_ef()([text])[0]]
 
-    def embed_documents(self, texts: list[str]) -> list[list[float]]:
+    def embed_documents(self, texts: list[str], batch_size: int = 8) -> list[list[float]]:
         if not texts:
             return []
-        return [[float(x) for x in vec] for vec in self._get_ef()(texts)]
+        ef = self._get_ef()
+        results: list[list[float]] = []
+        for i in range(0, len(texts), batch_size):
+            batch = texts[i : i + batch_size]
+            results.extend([[float(x) for x in vec] for vec in ef(batch)])
+        return results
 
 
 embeddings = _LightweightONNXEmbeddings()
