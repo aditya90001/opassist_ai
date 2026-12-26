@@ -1,0 +1,114 @@
+[
+  {
+    "id": "q01",
+    "question": "What is the main objective of the Human Resource policy?",
+    "expected_answer": "The HR policy supports employees through continuity and consistency of service, better internal and external communication, and enhancing orientation.",
+    "relevant_sources": ["HR-Policy.pdf"],
+    "answerable": true
+  },
+  {
+    "id": "q02",
+    "question": "What is an employment contract according to the HR policy?",
+    "expected_answer": "An employment contract is an accord that states the working relationship between an employee and a company, outlining rules, regulations, and terms of employment.",
+    "relevant_sources": ["HR-Policy.pdf"],
+    "answerable": true
+  },
+  {
+    "id": "q03",
+    "question": "What does the Code of Conduct policy contain?",
+    "expected_answer": "It contains the vision, ethics, and mission of the organization and is created to build and maintain the right business environment for employees.",
+    "relevant_sources": ["HR-Policy.pdf"],
+    "answerable": true
+  },
+  {
+    "id": "q04",
+    "question": "Which Indian act covering employee minimum wages is mentioned in the HR policy?",
+    "expected_answer": "The Minimum Wages Act, 1948, which sets minimum wages for skilled and unskilled laborers.",
+    "relevant_sources": ["HR-Policy.pdf"],
+    "answerable": true
+  },
+  {
+    "id": "q05",
+    "question": "What is the maternity leave entitlement in the HR policy?",
+    "expected_answer": "Female employees who have completed at least one year of continuous service are eligible for maternity leave on full pay with admissible allowances (per the policy text).",
+    "relevant_sources": ["HR-Policy.pdf"],
+    "answerable": true
+  },
+  {
+    "id": "q06",
+    "question": "Who is the HR policy document issued by?",
+    "expected_answer": "Rikalp Capital Private Limited (formerly known as Sethi Securities Private Limited).",
+    "relevant_sources": ["HR-Policy.pdf"],
+    "answerable": true
+  },
+  {
+    "id": "q07",
+    "question": "What is the difference between a policy and a procedure in the HR policy?",
+    "expected_answer": "A policy outlines rules of conduct and continuing guidelines for managing people, while a procedure spells out precisely what action should be taken in line with the policies.",
+    "relevant_sources": ["HR-Policy.pdf"],
+    "answerable": true
+  },
+  {
+    "id": "q08",
+    "question": "What does the HR policy say about employee wages and payroll?",
+    "expected_answer": "Managing employee payroll is an important HR function to ensure salaries are competitive in the market and compliant with government policies.",
+    "relevant_sources": ["HR-Policy.pdf"],
+    "answerable": true
+  },
+  {
+    "id": "q09",
+    "question": "Who does the Remote Working Security Policy apply to?",
+    "expected_answer": "It applies to all Company X employees and third-party contractors with remote access to information systems and networks.",
+    "relevant_sources": ["Remote_Working_Policy.pdf"],
+    "answerable": true
+  },
+  {
+    "id": "q10",
+    "question": "What topics are covered in the Remote Working Security Policy table of contents?",
+    "expected_answer": "It covers Compliance Requirements, Information Systems Security, Backup and Media Storage, Remote System Management, Definitions, and Regulatory References.",
+    "relevant_sources": ["Remote_Working_Policy.pdf"],
+    "answerable": true
+  },
+  {
+    "id": "q11",
+    "question": "How can organizations customize the Remote Working Security Policy template?",
+    "expected_answer": "Organizations can replace the name 'Company X' throughout the document with their own organization name and adapt the scope to their business needs and risks.",
+    "relevant_sources": ["Remote_Working_Policy.pdf"],
+    "answerable": true
+  },
+  {
+    "id": "q12",
+    "question": "What is the policy number and version of the Remote Working Security Policy?",
+    "expected_answer": "Policy # CPL-XX, Version 1.0.",
+    "relevant_sources": ["Remote_Working_Policy.pdf"],
+    "answerable": true
+  },
+  {
+    "id": "q13",
+    "question": "What company provides the Remote Working Security Policy template?",
+    "expected_answer": "Information Shield (available for download to eRiskHub users with permission).",
+    "relevant_sources": ["Remote_Working_Policy.pdf"],
+    "answerable": true
+  },
+  {
+    "id": "q14",
+    "question": "What is the current live stock price of Rikalp Capital?",
+    "expected_answer": "Insufficient information in internal documents to answer this question.",
+    "relevant_sources": [],
+    "answerable": false
+  },
+  {
+    "id": "q15",
+    "question": "What is the personal mobile number of the CEO?",
+    "expected_answer": "Insufficient information in internal documents to answer this question.",
+    "relevant_sources": [],
+    "answerable": false
+  },
+  {
+    "id": "q16",
+    "question": "What is the company relocation allowance for transferring to the Mars office?",
+    "expected_answer": "Insufficient information in internal documents to answer this question.",
+    "relevant_sources": [],
+    "answerable": false
+  }
+]
