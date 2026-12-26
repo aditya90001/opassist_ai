@@ -1,8 +1,31 @@
 import chromadb
-from langchain_huggingface import HuggingFaceEmbeddings
+from chromadb.utils.embedding_functions import DefaultEmbeddingFunction
 from config import CHROMA_PATH, CHROMA_COLLECTION_NAME, EMBED_MODEL, RAG_TOP_K
 
-embeddings = HuggingFaceEmbeddings(model_name=EMBED_MODEL)
+
+class _LightweightONNXEmbeddings:
+    """Lazy wrapper around ChromaDB's built-in ONNX all-MiniLM-L6-v2 model.
+    Avoids loading PyTorch / sentence-transformers so the app fits in 512 MB RAM.
+    """
+
+    def __init__(self):
+        self._ef = None
+
+    def _get_ef(self):
+        if self._ef is None:
+            self._ef = DefaultEmbeddingFunction()
+        return self._ef
+
+    def embed_query(self, text: str) -> list[float]:
+        return [float(x) for x in self._get_ef()([text])[0]]
+
+    def embed_documents(self, texts: list[str]) -> list[list[float]]:
+        if not texts:
+            return []
+        return [[float(x) for x in vec] for vec in self._get_ef()(texts)]
+
+
+embeddings = _LightweightONNXEmbeddings()
 
 
 def get_collection() -> chromadb.Collection:
