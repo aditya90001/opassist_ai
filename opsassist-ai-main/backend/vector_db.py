@@ -1,36 +1,68 @@
+import hashlib
+import math
+import os
+import re
 import chromadb
-from chromadb.utils.embedding_functions import DefaultEmbeddingFunction
 from config import CHROMA_PATH, CHROMA_COLLECTION_NAME, EMBED_MODEL, RAG_TOP_K
 
+_EMBED_DIM = 384
+_TOKEN_RE = re.compile(r"[a-z0-9]+")
 
-class _LightweightONNXEmbeddings:
-    """Lazy wrapper around ChromaDB's built-in ONNX all-MiniLM-L6-v2 model.
-    Avoids loading PyTorch / sentence-transformers so the app fits in 512 MB RAM.
+
+def _hashed_embed(text: str, dim: int = _EMBED_DIM) -> list[float]:
+    """Tiny pure-Python 384-dim L2-normalized hashing embedding (zero ML RAM)."""
+    vec = [0.0] * dim
+    tokens = _TOKEN_RE.findall(text.lower())
+    if not tokens:
+        return vec
+    for tok in tokens:
+        h = int(hashlib.blake2b(tok.encode("utf-8"), digest_size=8).hexdigest(), 16)
+        idx = h % dim
+        sign = 1.0 if ((h >> 16) & 1) == 0 else -1.0
+        vec[idx] += sign
+    norm = math.sqrt(sum(v * v for v in vec)) or 1.0
+    return [v / norm for v in vec]
+
+
+class _LowMemoryEmbeddings:
+    """Uses a hosted embedding API (Gemini via LiteLLM) when GOOGLE_API_KEY is set,
+    otherwise falls back to a tiny pure-Python hashing embedding so the app stays
+    well under Render's 512 MB free-tier RAM limit (no PyTorch or ONNX runtime).
     """
 
-    def __init__(self):
-        self._ef = None
-
-    def _get_ef(self):
-        if self._ef is None:
-            self._ef = DefaultEmbeddingFunction()
-        return self._ef
+    def _use_gemini(self) -> bool:
+        return bool(os.getenv("GOOGLE_API_KEY"))
 
     def embed_query(self, text: str) -> list[float]:
-        return [float(x) for x in self._get_ef()([text])[0]]
+        if self._use_gemini():
+            try:
+                import litellm
+                resp = litellm.embedding(model="gemini/text-embedding-004", input=[text])
+                return [float(x) for x in resp["data"][0]["embedding"]]
+            except Exception as exc:
+                print(f"[embeddings] Gemini embedding failed ({exc}); using low-memory fallback")
+        return _hashed_embed(text)
 
-    def embed_documents(self, texts: list[str], batch_size: int = 8) -> list[list[float]]:
+    def embed_documents(self, texts: list[str], batch_size: int = 16) -> list[list[float]]:
         if not texts:
             return []
-        ef = self._get_ef()
-        results: list[list[float]] = []
-        for i in range(0, len(texts), batch_size):
-            batch = texts[i : i + batch_size]
-            results.extend([[float(x) for x in vec] for vec in ef(batch)])
-        return results
+        if self._use_gemini():
+            try:
+                import litellm
+                out: list[list[float]] = []
+                for i in range(0, len(texts), batch_size):
+                    resp = litellm.embedding(
+                        model="gemini/text-embedding-004",
+                        input=texts[i : i + batch_size],
+                    )
+                    out.extend([[float(x) for x in item["embedding"]] for item in resp["data"]])
+                return out
+            except Exception as exc:
+                print(f"[embeddings] Gemini embedding failed ({exc}); using low-memory fallback")
+        return [_hashed_embed(t) for t in texts]
 
 
-embeddings = _LightweightONNXEmbeddings()
+embeddings = _LowMemoryEmbeddings()
 
 
 def get_collection() -> chromadb.Collection:
