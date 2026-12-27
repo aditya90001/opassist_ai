@@ -159,6 +159,14 @@ def generate_node(state: RAGState) -> Dict[str, Any]:
         answer_text = f"Unable to generate a response right now ({type(exc).__name__})."
         llm_trace_text = f"{LLM_MODELS[0]} failed ({type(exc).__name__})"
 
+    # Scrub any PII that might have been leaked from retrieved documents or web results
+    answer_text, output_pii_found = mask_pii(answer_text)
+    if output_pii_found:
+        trace.append({
+            "heading": "Output PII Guardrail",
+            "text": f"Redacted output PII ({', '.join(output_pii_found)})",
+        })
+
     trace.append({
         "heading": "LLM Synthesis",
         "text": llm_trace_text,
