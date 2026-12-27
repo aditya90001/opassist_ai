@@ -5,6 +5,14 @@ from dotenv import load_dotenv
 # Load backend/.env relative to this file so it works from any working directory
 load_dotenv(Path(__file__).resolve().parent / ".env")
 
+# Pinecone Serverless Vector DB
+PINECONE_API_KEY = os.getenv("PINECONE_API_KEY")
+PINECONE_INDEX_NAME = os.getenv("PINECONE_INDEX_NAME", "opsassist-rag-index")
+PINECONE_NAMESPACE = os.getenv("PINECONE_NAMESPACE", "default")
+PINECONE_CLOUD = os.getenv("PINECONE_CLOUD", "aws")
+PINECONE_REGION = os.getenv("PINECONE_REGION", "us-east-1")
+
+# Legacy ChromaDB settings (kept so old local data is untouched)
 CHROMA_PATH = os.getenv("CHROMA_PATH", str(Path(__file__).resolve().parent / "chroma_db"))
 CHROMA_COLLECTION_NAME = os.getenv("CHROMA_COLLECTION_NAME", "rag-index")
 

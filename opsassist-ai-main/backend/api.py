@@ -10,7 +10,8 @@ from pydantic import BaseModel, Field
 
 from graph import rag_graph
 from ingest import ingest_documents, LOADERS
-from vector_db import get_collection
+from config import PINECONE_API_KEY
+from vector_db import get_namespace_vector_count
 
 app = FastAPI(title="RAG Backend API")
 
@@ -20,10 +21,13 @@ UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 
 
 @app.on_event("startup")
-def seed_chromadb_if_empty():
-    """Auto-ingest sample docs in backend/data when ChromaDB is empty (e.g. Render free tier)."""
+def seed_pinecone_if_empty():
+    """Auto-ingest sample docs in backend/data when Pinecone namespace is empty."""
+    if not PINECONE_API_KEY:
+        print("[startup] PINECONE_API_KEY not set; skipping auto-ingest.")
+        return
     try:
-        if get_collection().count() == 0 and any(UPLOAD_DIR.iterdir()):
+        if get_namespace_vector_count() == 0 and any(UPLOAD_DIR.iterdir()):
             ingest_documents(str(UPLOAD_DIR))
     except Exception as exc:
         print(f"[startup] Auto-ingest skipped: {exc}")
