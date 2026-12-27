@@ -113,12 +113,12 @@ export default function Sidebar({
           </button>
         </section>
 
-        {/* ChromaDB Retrieval */}
+        {/* Pinecone Retrieval */}
         <section className="sidebar-section">
           <div className="section-header">
             <div className="section-title-group">
               <span className="dot teal" />
-              <h2 className="section-title">ChromaDB Retrieval</h2>
+              <h2 className="section-title">Pinecone Retrieval</h2>
             </div>
             <span className="kb-badge">Vector KB</span>
           </div>

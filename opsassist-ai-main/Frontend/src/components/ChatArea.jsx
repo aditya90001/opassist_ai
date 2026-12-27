@@ -119,7 +119,7 @@ export default function ChatArea({
               </div>
               <h2 className="empty-title">IT Support Knowledge Assistant</h2>
               <p className="empty-subtitle">
-                Query internal ChromaDB runbooks and live Tavily web sources with full workflow tracing and inline citations.
+                Query internal Pinecone runbooks and live Tavily web sources with full workflow tracing and inline citations.
               </p>
 
               <div className="starter-grid">

@@ -99,7 +99,7 @@ export default function RightPanel({
               className={citeFilter === 'pinecone' ? 'filter-btn active' : 'filter-btn'}
               onClick={() => setCiteFilter('pinecone')}
             >
-              ChromaDB (KB)
+              Pinecone (KB)
             </button>
             <button
               type="button"
