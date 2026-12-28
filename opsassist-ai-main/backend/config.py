@@ -16,6 +16,12 @@ PINECONE_REGION = os.getenv("PINECONE_REGION", "us-east-1")
 CHROMA_PATH = os.getenv("CHROMA_PATH", str(Path(__file__).resolve().parent / "chroma_db"))
 CHROMA_COLLECTION_NAME = os.getenv("CHROMA_COLLECTION_NAME", "rag-index")
 
+# Neon PostgreSQL & Auth
+DATABASE_URL = os.getenv("DATABASE_URL")
+JWT_SECRET_KEY = os.getenv("JWT_SECRET_KEY")
+JWT_ALGORITHM = "HS256"
+JWT_EXPIRE_HOURS = int(os.getenv("JWT_EXPIRE_HOURS", "24"))
+
 TAVILY_API_KEY = os.getenv("TAVILY_API_KEY")
 
 EMBED_MODEL = "sentence-transformers/all-MiniLM-L6-v2"  # 384-dim vectors

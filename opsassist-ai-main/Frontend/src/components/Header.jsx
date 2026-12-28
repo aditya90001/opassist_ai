@@ -1,6 +1,7 @@
 import React from 'react';
 import {
   Copy,
+  LogOut,
   MessageSquarePlus,
   PanelLeft,
   PanelRight,
@@ -10,6 +11,8 @@ import {
 export default function Header({
   demoMode,
   onToggleMode,
+  user,
+  onLogout,
   threadId,
   onCopyThread,
   onNewChat,
@@ -35,9 +38,23 @@ export default function Header({
       </div>
 
       <div className="header-right">
+        {user && !demoMode && (
+          <div className="thread-chip" title={`Signed in as ${user.email}`}>
+            <span className="thread-id">{user.email}</span>
+            <button
+              type="button"
+              onClick={onLogout}
+              className="icon-btn tiny"
+              title="Sign out"
+            >
+              <LogOut size={13} />
+            </button>
+          </div>
+        )}
+
         <div className="thread-chip">
           <span className="thread-label">thread_id</span>
-          <span className="thread-id">{threadId}</span>
+          <span className="thread-id">{threadId ? threadId.slice(0, 12) : 'new'}</span>
           <button
             type="button"
             onClick={onCopyThread}

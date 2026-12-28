@@ -117,9 +117,9 @@ export default function ChatArea({
               <div className="empty-bot-icon">
                 <Bot size={24} />
               </div>
-              <h2 className="empty-title">IT Support Knowledge Assistant</h2>
+              <h2 className="empty-title">Company IT Support Assistant</h2>
               <p className="empty-subtitle">
-                Query internal Pinecone runbooks and live Tavily web sources with full workflow tracing and inline citations.
+                Ask IT support, HR, and security policy questions powered by the company-approved Pinecone knowledge base and optional Tavily web sources.
               </p>
 
               <div className="starter-grid">

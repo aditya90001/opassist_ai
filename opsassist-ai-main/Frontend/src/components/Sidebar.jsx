@@ -1,12 +1,13 @@
-import React, { useRef } from 'react';
-import { Braces, Database, FileUp, Trash2, UploadCloud } from 'lucide-react';
-import { INDEX_NAME, UPLOAD_ENDPOINT } from '../config';
+import React from 'react';
+import { Braces, MessageSquare, MessageSquarePlus, ShieldCheck } from 'lucide-react';
+import { INDEX_NAME } from '../config';
 
 export default function Sidebar({
+  conversations,
+  activeConversationId,
+  onSelectConversation,
+  onNewChat,
   files,
-  onPickFiles,
-  onDeleteFile,
-  onUpload,
   pineconeTopK,
   setPineconeTopK,
   useWebSearch,
@@ -15,54 +16,82 @@ export default function Sidebar({
   setTavilyMaxResults,
   onOpenPayload,
 }) {
-  const fileInputRef = useRef(null);
-  const stagedCount = files.filter((f) => f.status === 'staged').length;
-
   return (
     <aside className="sidebar">
       <div className="sidebar-scroll">
-        {/* Knowledge Base Upload */}
+        {/* Persistent Conversation History */}
         <section className="sidebar-section">
           <div className="section-header">
             <div className="section-title-group">
-              <FileUp size={14} />
-              <h2 className="section-title">Knowledge Base</h2>
+              <MessageSquare size={14} />
+              <h2 className="section-title">Conversations</h2>
             </div>
-            <span className="endpoint-tag">{UPLOAD_ENDPOINT}</span>
-          </div>
-
-          <div
-            className="dropzone"
-            onClick={() => fileInputRef.current?.click()}
-            onDragOver={(e) => e.preventDefault()}
-            onDrop={(e) => {
-              e.preventDefault();
-              onPickFiles(e.dataTransfer.files);
-            }}
-          >
-            <input
-              ref={fileInputRef}
-              type="file"
-              multiple
-              accept=".pdf,.txt,.docx"
-              className="hidden-input"
-              onChange={(e) => {
-                onPickFiles(e.target.files);
-                e.target.value = '';
-              }}
-            />
-            <div className="dropzone-icon">
-              <UploadCloud size={16} />
-            </div>
-            <p className="dropzone-title">
-              Drop files or <span className="dropzone-link">browse</span>
-            </p>
-            <p className="dropzone-sub">PDF, DOCX, TXT supported</p>
+            <button
+              type="button"
+              className="kb-badge"
+              onClick={onNewChat}
+              title="Start new conversation"
+              style={{ cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 4 }}
+            >
+              <MessageSquarePlus size={12} />
+              <span>New</span>
+            </button>
           </div>
 
           <div className="file-list">
+            {conversations.length === 0 ? (
+              <p className="file-empty">No previous conversations yet.</p>
+            ) : (
+              conversations.map((conv) => {
+                const isActive = conv.id === activeConversationId;
+                return (
+                  <button
+                    key={conv.id}
+                    type="button"
+                    className="file-card"
+                    onClick={() => onSelectConversation(conv.id)}
+                    style={{
+                      width: '100%',
+                      textAlign: 'left',
+                      cursor: 'pointer',
+                      borderColor: isActive ? '#2563eb' : undefined,
+                      background: isActive ? 'rgba(37, 99, 235, 0.08)' : undefined,
+                    }}
+                  >
+                    <div className="file-card-main">
+                      <div className="file-card-top">
+                        <span className="file-name" title={conv.title}>{conv.title || 'New Conversation'}</span>
+                      </div>
+                      <div className="file-meta">
+                        <span>{conv.id.slice(0, 8)}</span>
+                        <span>·</span>
+                        <span>{isActive ? 'Active' : 'Resume'}</span>
+                      </div>
+                    </div>
+                  </button>
+                );
+              })
+            )}
+          </div>
+        </section>
+
+        {/* Company-Approved Knowledge Base (Read-Only) */}
+        <section className="sidebar-section">
+          <div className="section-header">
+            <div className="section-title-group">
+              <ShieldCheck size={14} />
+              <h2 className="section-title">Company Knowledge Base</h2>
+            </div>
+            <span className="kb-badge">Admin Managed</span>
+          </div>
+
+          <p className="helper-mono" style={{ marginBottom: 8 }}>
+            Answers are grounded strictly in company-approved IT, HR, and security policies.
+          </p>
+
+          <div className="file-list">
             {files.length === 0 ? (
-              <p className="file-empty">No documents added yet.</p>
+              <p className="file-empty">No approved documents listed.</p>
             ) : (
               files.map((file) => {
                 const badgeCls =
@@ -81,36 +110,16 @@ export default function Sidebar({
                       <div className="file-meta">
                         <span>{file.size}</span>
                         <span>·</span>
-                        <span>{file.chunks !== null ? file.chunks + ' chunks' : 'pending'}</span>
+                        <span>{file.chunks !== null ? file.chunks + ' chunks' : 'approved'}</span>
                         <span>·</span>
-                        <span className={file.status === 'indexed' ? 'status-indexed' : 'status-staged'}>
-                          {file.status === 'indexed' ? 'Indexed' : 'Staged'}
-                        </span>
+                        <span className="status-indexed">Approved</span>
                       </div>
                     </div>
-                    <button
-                      type="button"
-                      className="delete-file-btn"
-                      onClick={() => onDeleteFile(file.id)}
-                      title="Remove file"
-                    >
-                      <Trash2 size={12} />
-                    </button>
                   </div>
                 );
               })
             )}
           </div>
-
-          <button
-            type="button"
-            disabled={stagedCount === 0}
-            onClick={onUpload}
-            className={stagedCount > 0 ? 'btn-upload ready' : 'btn-upload disabled'}
-          >
-            <Database size={14} />
-            <span>{stagedCount > 0 ? 'Upload & Index (' + stagedCount + ')' : 'Upload & Index'}</span>
-          </button>
         </section>
 
         {/* Pinecone Retrieval */}
@@ -147,7 +156,7 @@ export default function Sidebar({
             />
           </div>
 
-          <p className="helper-mono">Collection: {INDEX_NAME} · configured on server</p>
+          <p className="helper-mono">Index: {INDEX_NAME} · managed on server</p>
         </section>
 
         {/* Tavily Web Search */}

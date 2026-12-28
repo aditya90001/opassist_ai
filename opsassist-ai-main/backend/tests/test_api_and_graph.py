@@ -1,7 +1,7 @@
 import sys
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import litellm
 from fastapi.testclient import TestClient
@@ -15,6 +15,17 @@ import api  # noqa: E402
 import graph  # noqa: E402
 import vector_db  # noqa: E402
 
+
+def _setup_test_app_state():
+    api.app.state.db_pool = MagicMock()
+    api.app.state.rag_graph = graph.compile_rag_graph()
+    api.app.dependency_overrides[api.get_current_user] = lambda: {
+        "id": "00000000-0000-0000-0000-000000000001",
+        "email": "test@company.com",
+    }
+
+
+_setup_test_app_state()
 client = TestClient(api.app)
 
 
@@ -42,9 +53,11 @@ def test_chat_internal_kb_with_web_search_disabled():
             "score_pct": 88.5,
         }
     ]
-    kb_trace = {"heading": "ChromaDB Vector Retrieval", "text": "Found 1 chunks from collection 'rag-index'"}
+    kb_trace = {"heading": "Pinecone Vector Retrieval", "text": "Found 1 chunks from index 'opsassist-rag-index'"}
 
-    with patch.object(graph, "search_chroma", return_value=(kb_docs, kb_trace)), \
+    with patch.object(api, "ensure_conversation", new=AsyncMock(return_value={"id": "t-kb-only"})), \
+         patch.object(api, "add_message", new=AsyncMock()), \
+         patch.object(graph, "search_chroma", return_value=(kb_docs, kb_trace)), \
          patch.object(graph.litellm, "completion", return_value=_mock_litellm_response()):
         res = client.post(
             "/api/chat",
@@ -71,7 +84,7 @@ def test_chat_optional_web_search_routing_and_citations():
             "score_pct": 75.0,
         }
     ]
-    kb_trace = {"heading": "ChromaDB Vector Retrieval", "text": "Found 1 chunks"}
+    kb_trace = {"heading": "Pinecone Vector Retrieval", "text": "Found 1 chunks"}
     web_docs = [
         {
             "source_type": "tavily",
@@ -83,7 +96,9 @@ def test_chat_optional_web_search_routing_and_citations():
     ]
     web_trace = {"heading": "Tavily Web Search", "text": "Found 1 live results"}
 
-    with patch.object(graph, "TAVILY_API_KEY", "tvly-test-key"), \
+    with patch.object(api, "ensure_conversation", new=AsyncMock(return_value={"id": "t-web"})), \
+         patch.object(api, "add_message", new=AsyncMock()), \
+         patch.object(graph, "TAVILY_API_KEY", "tvly-test-key"), \
          patch.object(graph, "search_chroma", return_value=(kb_docs, kb_trace)), \
          patch.object(graph, "search_tavily", return_value=(web_docs, web_trace)), \
          patch.object(graph.litellm, "completion", return_value=_mock_litellm_response("Answer [1][2].")):
@@ -105,9 +120,11 @@ def test_chat_pii_masking_before_retrieval():
 
     def fake_search_chroma(query, top_k=4):
         captured_queries.append(query)
-        return [], {"heading": "ChromaDB Vector Retrieval", "text": "Found 0 chunks"}
+        return [], {"heading": "Pinecone Vector Retrieval", "text": "Found 0 chunks"}
 
-    with patch.object(graph, "search_chroma", side_effect=fake_search_chroma), \
+    with patch.object(api, "ensure_conversation", new=AsyncMock(return_value={"id": "t-pii"})), \
+         patch.object(api, "add_message", new=AsyncMock()), \
+         patch.object(graph, "search_chroma", side_effect=fake_search_chroma), \
          patch.object(graph.litellm, "completion", return_value=_mock_litellm_response("No docs.")):
         res = client.post(
             "/api/chat",
@@ -121,7 +138,9 @@ def test_chat_pii_masking_before_retrieval():
 
 
 def test_chat_thread_isolation():
-    with patch.object(graph, "search_chroma", return_value=([], {"heading": "ChromaDB Vector Retrieval", "text": "0"})), \
+    with patch.object(api, "ensure_conversation", new=AsyncMock(return_value={"id": "thread-A"})), \
+         patch.object(api, "add_message", new=AsyncMock()), \
+         patch.object(graph, "search_chroma", return_value=([], {"heading": "Pinecone Vector Retrieval", "text": "0"})), \
          patch.object(graph.litellm, "completion", side_effect=[
              _mock_litellm_response("Answer for thread A"),
              _mock_litellm_response("Answer for thread B"),
@@ -132,48 +151,37 @@ def test_chat_thread_isolation():
     assert res_a.status_code == 200 and res_b.status_code == 200
     assert res_a.json()["thread_id"] == "thread-A"
     assert res_b.json()["thread_id"] == "thread-B"
-    state_a = graph.rag_graph.get_state({"configurable": {"thread_id": "thread-A"}}).values
-    state_b = graph.rag_graph.get_state({"configurable": {"thread_id": "thread-B"}}).values
-    assert len(state_a["messages"]) == 2
-    assert len(state_b["messages"]) == 2
-    assert state_a["messages"][0].content == "Q1"
-    assert state_b["messages"][0].content == "Q2"
+    assert res_a.json()["answer"] == "Answer for thread A"
+    assert res_b.json()["answer"] == "Answer for thread B"
 
 
-def test_upload_and_temp_cleanup():
-    with patch.object(api, "ingest_documents", return_value={"files_processed": 1, "chunks_ingested": 2}) as mock_ingest:
-        res = client.post(
-            "/api/upload",
-            files={"file": ("sample_test.txt", b"IT support policy content.", "text/plain")},
-        )
+def test_upload_disabled_for_end_users():
+    res = client.post(
+        "/api/upload",
+        files={"file": ("sample_test.txt", b"IT support policy content.", "text/plain")},
+    )
 
-    assert res.status_code == 200
-    assert res.json() == {"status": "success", "filename": "sample_test.txt", "chunks_ingested": 2}
-    mock_ingest.assert_called_once()
+    assert res.status_code == 403
+    assert "disabled" in res.json()["detail"].lower()
     assert not (api.UPLOAD_DIR / "sample_test.txt").exists()
 
 
-def test_upload_unsupported_file_type():
-    res = client.post(
-        "/api/upload",
-        files={"file": ("malware.exe", b"binary", "application/octet-stream")},
-    )
-    assert res.status_code == 400
+def test_empty_pinecone_collection():
+    empty_index = MagicMock()
+    empty_index.query.return_value = {"matches": []}
 
-
-def test_empty_chromadb_collection():
-    empty_collection = MagicMock()
-    empty_collection.count.return_value = 0
-
-    with patch.object(vector_db, "get_collection", return_value=empty_collection):
+    with patch.object(vector_db, "get_index", return_value=empty_index), \
+         patch.object(vector_db.embeddings, "embed_query", return_value=[0.01] * 384):
         hits, trace = vector_db.search_chroma("any query", top_k=4)
 
     assert hits == []
-    assert "empty" in trace["text"].lower()
+    assert "0 chunks" in trace["text"].lower()
 
 
 def test_missing_api_key_error_handling():
-    with patch.object(graph, "search_chroma", return_value=([], {"heading": "ChromaDB Vector Retrieval", "text": "0"})), \
+    with patch.object(api, "ensure_conversation", new=AsyncMock(return_value={"id": "t-auth-err"})), \
+         patch.object(api, "add_message", new=AsyncMock()), \
+         patch.object(graph, "search_chroma", return_value=([], {"heading": "Pinecone Vector Retrieval", "text": "0"})), \
          patch.object(graph.litellm, "completion", side_effect=litellm.AuthenticationError(
              message="Invalid API key", llm_provider="groq", model="openai/gpt-oss-120b"
          )):

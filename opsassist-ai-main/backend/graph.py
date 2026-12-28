@@ -3,10 +3,9 @@ Defines the LangGraph workflow:
 START → pii_guardrail → pinecone → (if use_web_search is True) → web_search → generate → END
 Every node appends a {"heading": ..., "text": ...} entry to workflow_trace for the frontend sidebar.
 """
-from typing import TypedDict, List, Dict, Any, Annotated
+from typing import TypedDict, List, Dict, Any, Annotated, Optional
 import litellm
 from langgraph.graph import StateGraph, START, END
-from langgraph.checkpoint.memory import MemorySaver
 from langgraph.graph.message import add_messages
 from langchain_core.messages import HumanMessage, AIMessage
 from litellm.caching.caching import Cache
@@ -200,8 +199,13 @@ builder.add_conditional_edges("pinecone",route_after_pinecone,{"web_search": "we
 builder.add_edge("web_search", "generate")
 builder.add_edge("generate", END)
 
-memory = MemorySaver()
-rag_graph = builder.compile(checkpointer=memory)
+def compile_rag_graph(checkpointer: Optional[Any] = None):
+    """Compile the RAG workflow graph with the provided persistent checkpointer."""
+    return builder.compile(checkpointer=checkpointer)
+
+
+# Stateless default for CLI scripts; FastAPI compiles with AsyncPostgresSaver in lifespan
+rag_graph = compile_rag_graph()
 
 
 # Save visual graph diagram
