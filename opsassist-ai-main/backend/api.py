@@ -58,19 +58,27 @@ def _seed_pinecone_sync() -> None:
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Initialize Neon PostgreSQL pool, AsyncPostgresSaver, and app tables."""
+    print("[startup] Opening Neon PostgreSQL connection pool...")
     pool = create_async_pool()
-    await pool.open()
+    await pool.open(wait=True, timeout=20.0)
     try:
+        print("[startup] Running AsyncPostgresSaver.setup()...")
         checkpointer = AsyncPostgresSaver(pool)
         await checkpointer.setup()
+        print("[startup] Initializing application tables...")
         await init_app_tables(pool)
 
         app.state.db_pool = pool
         app.state.checkpointer = checkpointer
         app.state.rag_graph = compile_rag_graph(checkpointer)
+        print("[startup] Database and LangGraph ready.")
 
-        await asyncio.to_thread(_seed_pinecone_sync)
-        yield
+        # Seed Pinecone in background so Uvicorn binds $PORT immediately
+        seed_task = asyncio.create_task(asyncio.to_thread(_seed_pinecone_sync))
+        try:
+            yield
+        finally:
+            seed_task.cancel()
     finally:
         await pool.close()
 
