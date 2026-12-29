@@ -1,8 +1,13 @@
+import math
+import os
 import threading
 from typing import Any
 
+import requests
+
 from config import (
     EMBED_MODEL,
+    HF_TOKEN,
     PINECONE_API_KEY,
     PINECONE_CLOUD,
     PINECONE_INDEX_NAME,
@@ -14,13 +19,20 @@ from config import (
 EXPECTED_EMBED_DIM = 384
 
 
-class SentenceTransformerEmbeddings:
-    """Thread-safe lazy singleton wrapper around Sentence Transformers.
+def _l2_normalize(vec: list[float]) -> list[float]:
+    norm = math.sqrt(sum(v * v for v in vec))
+    if norm == 0.0:
+        return vec
+    return [v / norm for v in vec]
 
-    Loads ``EMBED_MODEL`` (sentence-transformers/all-MiniLM-L6-v2) once per
-    process and produces 384-dimensional L2-normalized vectors for both document
-    ingestion and query encoding. Fails loudly if the model cannot be loaded or
-    returns an unexpected dimension (no silent fallbacks).
+
+class SentenceTransformerEmbeddings:
+    """Thread-safe lazy wrapper for ``sentence-transformers/all-MiniLM-L6-v2``.
+
+    - When ``HF_TOKEN`` is configured (recommended on Render 512 MB), calls the
+      Hugging Face Inference API so PyTorch/CUDA are never loaded into RAM.
+    - Otherwise loads ``SentenceTransformer`` once per process locally.
+    Produces 384-dimensional L2-normalized vectors and fails loudly on errors.
     """
 
     def __init__(self, model_name: str = EMBED_MODEL, expected_dim: int = EXPECTED_EMBED_DIM):
@@ -28,6 +40,9 @@ class SentenceTransformerEmbeddings:
         self.expected_dim = expected_dim
         self._model = None
         self._lock = threading.Lock()
+
+    def _hf_token(self) -> str:
+        return (os.getenv("HF_TOKEN") or os.getenv("HUGGINGFACEHUB_API_TOKEN") or HF_TOKEN or "").strip()
 
     def _get_model(self):
         if self._model is None:
@@ -44,7 +59,38 @@ class SentenceTransformerEmbeddings:
                 f"Expected {self.expected_dim}-dim embeddings from '{self.model_name}', got {dim}."
             )
 
+    def _embed_via_hf_api(self, texts: list[str]) -> list[list[float]]:
+        token = self._hf_token()
+        url = f"https://router.huggingface.co/hf-inference/models/{self.model_name}/pipeline/feature-extraction"
+        resp = requests.post(
+            url,
+            headers={"Authorization": f"Bearer {token}"},
+            json={"inputs": texts, "options": {"wait_for_model": True}},
+            timeout=30,
+        )
+        if resp.status_code != 200:
+            raise RuntimeError(
+                f"Hugging Face Inference API failed (HTTP {resp.status_code}): {resp.text[:200]}"
+            )
+        raw = resp.json()
+        if not isinstance(raw, list) or len(raw) != len(texts):
+            raise ValueError("Unexpected response shape from Hugging Face Inference API.")
+
+        normalized: list[list[float]] = []
+        for row in raw:
+            # Handle token-level 2D output if returned instead of pooled 1D vector
+            if row and isinstance(row[0], list):
+                dim = len(row[0])
+                vec = [sum(tok[i] for tok in row) / len(row) for i in range(dim)]
+            else:
+                vec = [float(x) for x in row]
+            self._validate_dim(len(vec))
+            normalized.append(_l2_normalize(vec))
+        return normalized
+
     def embed_query(self, text: str) -> list[float]:
+        if self._hf_token():
+            return self._embed_via_hf_api([text])[0]
         model = self._get_model()
         vec = model.encode(
             text,
@@ -57,6 +103,11 @@ class SentenceTransformerEmbeddings:
     def embed_documents(self, texts: list[str], batch_size: int = 32) -> list[list[float]]:
         if not texts:
             return []
+        if self._hf_token():
+            out: list[list[float]] = []
+            for i in range(0, len(texts), batch_size):
+                out.extend(self._embed_via_hf_api(texts[i : i + batch_size]))
+            return out
         model = self._get_model()
         vectors = model.encode(
             texts,
@@ -143,7 +194,9 @@ def get_index(index_name: str | None = None):
         with _pc_lock:
             if _pc_index is None or _pc_index_name != target_index:
                 pc = _get_pinecone_client()
-                _pc_index = pc.Index(target_index)
+                desc = pc.describe_index(target_index)
+                host = desc.get("host") if isinstance(desc, dict) else getattr(desc, "host", None)
+                _pc_index = pc.Index(host=host) if host else pc.Index(target_index)
                 _pc_index_name = target_index
     return _pc_index
 

@@ -4,6 +4,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import litellm
+import pytest
 from fastapi.testclient import TestClient
 
 # Ensure backend/ is on sys.path so relative imports in api.py/graph.py resolve
@@ -16,6 +17,7 @@ import graph  # noqa: E402
 import vector_db  # noqa: E402
 
 
+@pytest.fixture(autouse=True)
 def _setup_test_app_state():
     api.app.state.db_pool = MagicMock()
     api.app.state.rag_graph = graph.compile_rag_graph()
@@ -23,9 +25,9 @@ def _setup_test_app_state():
         "id": "00000000-0000-0000-0000-000000000001",
         "email": "test@company.com",
     }
+    yield
 
 
-_setup_test_app_state()
 client = TestClient(api.app)
 
 

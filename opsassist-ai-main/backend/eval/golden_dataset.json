@@ -1,0 +1,152 @@
+[
+  {
+    "question": "Who must approve an employee's remote working privileges before they work from home or an alternative site?",
+    "ideal_answer": "Remote working privileges must be specifically granted by the employee's manager or a member of the Information Technology Department.",
+    "category": "remote_access_governance",
+    "difficulty": "easy"
+  },
+  {
+    "question": "How often must the Remote Working Agreement be reviewed and signed by approved remote employees?",
+    "ideal_answer": "Approved remote employees must first sign the Remote Working Agreement to abide by company remote worker policies, procedures, and standards, and the agreement must be reviewed and signed annually.",
+    "category": "remote_access_governance",
+    "difficulty": "easy"
+  },
+  {
+    "question": "Can remote employees use their own personal laptops or mobile devices for company work?",
+    "ideal_answer": "No, remote workers must use company-provided computer and network equipment and must not use their own mobile computing devices, computers, peripherals, or software for remote business without prior authorization from their supervisor or approval from the Information Security Department.",
+    "category": "endpoint_security",
+    "difficulty": "medium"
+  },
+  {
+    "question": "What security software must be running on remote systems that access company networks?",
+    "ideal_answer": "All systems accessing company networks remotely must continually run an anti-malware (anti-virus) package approved by the Information Security Department as well as an endpoint protection software package that protects against advanced threats.",
+    "category": "endpoint_security",
+    "difficulty": "easy"
+  },
+  {
+    "question": "What is required regarding the system clock on a remote worker's computer?",
+    "ideal_answer": "Remote workers must diligently keep their remote computers' internal clocks synchronized to the actual date and time.",
+    "category": "endpoint_security",
+    "difficulty": "easy"
+  },
+  {
+    "question": "Through what channels must remote access to company networks be established?",
+    "ideal_answer": "All remote access to company networks must be made through approved Remote Access points controlled by the Information Technology Department, and the remote computer must run an access control system approved by the Information Security Department.",
+    "category": "network_access",
+    "difficulty": "medium"
+  },
+  {
+    "question": "What data protection controls are mandatory on laptops and portable computers storing sensitive company information?",
+    "ideal_answer": "All remote computers, including laptops and notebooks, that contain sensitive (Confidential or Secret) information must consistently use both hard disk encryption for all data files and boot protection through a password, using software or hardware approved by the Information Security Department.",
+    "category": "data_protection",
+    "difficulty": "medium"
+  },
+  {
+    "question": "How should remote workers handle backups and external storage media?",
+    "ideal_answer": "Remote workers must ensure their remote systems are backed up periodically via the network or approved local backup equipment, store copies of local backups in a secure off-site location at least every two weeks, encrypt backups containing sensitive data, and mark external storage media with the highest sensitivity classification.",
+    "category": "backup_and_media",
+    "difficulty": "hard"
+  },
+  {
+    "question": "Are remote workers allowed to install new software or modify OS or hardware configurations on company-supplied laptops?",
+    "ideal_answer": "No, workers must not change the operating system configuration, install new software, or alter company-supplied hardware in any way; required software or configuration changes must be performed by Help Desk personnel using remote system maintenance software with prior authorization.",
+    "category": "system_management",
+    "difficulty": "medium"
+  },
+  {
+    "question": "How must printed sensitive company documents be disposed of by remote workers or travelers?",
+    "ideal_answer": "All printed copies of sensitive information must be shredded using an acceptable confetti or small-particle shredder (strip shredders are not acceptable), and workers on the road must never throw sensitive documents in hotel wastebaskets or public trash containers.",
+    "category": "information_disposal",
+    "difficulty": "medium"
+  },
+  {
+    "question": "What physical storage is required for sensitive company information and mobile devices at home?",
+    "ideal_answer": "Workers who keep sensitive (Secret or Confidential) information or mobile devices at home must store them in approved lockable, burglar-resistant furniture or safes, which the company provides or loans if the worker does not have them.",
+    "category": "physical_security",
+    "difficulty": "medium"
+  },
+  {
+    "question": "What must happen to company-supplied laptops, software, and furniture when a remote worker leaves the company?",
+    "ideal_answer": "All company-supplied hardware, software, furniture, information, and other materials must be promptly returned to the company when the telecommuter separates from the company or when requested by their manager.",
+    "category": "asset_lifecycle",
+    "difficulty": "easy"
+  },
+  {
+    "question": "Who is liable if company-supplied remote working equipment is lost or damaged?",
+    "ideal_answer": "The company assumes risks of loss or damage to company-supplied equipment unless the loss or damage occurs due to the telecommuter's negligence, and the company disclaims responsibility for loss or damage to persons or other property caused by using those items.",
+    "category": "asset_lifecycle",
+    "difficulty": "hard"
+  },
+  {
+    "question": "What are the consequences of violating the Remote Working Security Policy?",
+    "ideal_answer": "Policy violations may result in disciplinary action up to and including termination of employment, and the company reserves the right to notify law enforcement for unlawful activity and refuse to defend or pay damages awarded for conduct violating the policy.",
+    "category": "compliance",
+    "difficulty": "medium"
+  },
+  {
+    "question": "How many Earned Leaves are regular employees entitled to in a calendar year, and how are they handled for mid-year joiners?",
+    "ideal_answer": "All regular employees are entitled to 18 Earned Leaves in a calendar year, and if an employee joins in the middle of the calendar year, Earned Leaves are credited on a pro-rata basis.",
+    "category": "hr_leave_policy",
+    "difficulty": "easy"
+  },
+  {
+    "question": "How are leaves credited for new joiners or transferred employees depending on the day of the month they join?",
+    "ideal_answer": "Employees joining or transferred before or on the 10th of the month receive 1.5 leaves, those joining between the 11th and 18th receive 1 leave, and those joining after the 20th receive no credit for that month.",
+    "category": "hr_leave_policy",
+    "difficulty": "medium"
+  },
+  {
+    "question": "Are new employees allowed to take paid leave during their first three months or during a notice period?",
+    "ideal_answer": "No paid leave is allowed during the initial three months of employment, and no leave is allowed during a notice period.",
+    "category": "hr_leave_policy",
+    "difficulty": "easy"
+  },
+  {
+    "question": "What is the annual casual leave limit and the maximum consecutive days allowed at one time?",
+    "ideal_answer": "Staff are allowed a maximum of 12 days of casual leave in a calendar year, normally limited to 3 days at a time unless relaxed in special circumstances at the discretion of the HR Department.",
+    "category": "hr_leave_policy",
+    "difficulty": "medium"
+  },
+  {
+    "question": "What happens if an employee remains absent from duty for more than 5 days without notifying authorities?",
+    "ideal_answer": "If any staff member remains absent from duty for more than 5 days without intimation to the concerned authorities, their employment contract is liable to be terminated by the concerned authority.",
+    "category": "hr_leave_policy",
+    "difficulty": "medium"
+  },
+  {
+    "question": "How many unused leaves can be carried forward to the next year?",
+    "ideal_answer": "Remaining leaves at the end of the year automatically lapse, except for a carry-forward limit of 6 leaves to the next year along with encashment rules for eligible leave balances.",
+    "category": "hr_leave_policy",
+    "difficulty": "medium"
+  },
+  {
+    "question": "What rules apply to using office personal computers, air conditioners, lights, and office telephones?",
+    "ideal_answer": "Staff members must use personal computers, A/Cs, lights, and fans only when necessary and switch them off when not required and every evening before leaving, and office telephones must be used strictly for official calls except in emergencies.",
+    "category": "office_it_usage",
+    "difficulty": "medium"
+  },
+  {
+    "question": "What does the Code of Conduct policy cover and what must it include for violations?",
+    "ideal_answer": "The Code of Conduct contains the organization's vision, ethics, mission, and work rules including equal rights, electronic usage, dress code, enabling work environments, media policy, and conflict of interest, and it must include a procedure to report breaches.",
+    "category": "hr_compliance",
+    "difficulty": "hard"
+  },
+  {
+    "question": "Which Indian wage laws are referenced in the HR policy for employment contracts and payroll?",
+    "ideal_answer": "The HR policy references the Minimum Wages Act, 1948 (setting minimum wages for skilled and unskilled workers) and the Payment of Wages Act, 1936 (ensuring timely monthly payment without unnecessary deductions), alongside the Contract Act, 1872.",
+    "category": "hr_compliance",
+    "difficulty": "hard"
+  },
+  {
+    "question": "What is the company's reimbursement limit for home fiber internet upgrades?",
+    "ideal_answer": "The internal policy documents do not contain information about a home fiber internet reimbursement limit.",
+    "category": "edge_case_unanswerable",
+    "difficulty": "edge_case"
+  },
+  {
+    "question": "What is the Help Desk's direct Slack channel or internal extension number for VPN token resets?",
+    "ideal_answer": "The internal policy documents do not specify a direct Slack channel or internal phone extension for VPN token resets.",
+    "category": "edge_case_unanswerable",
+    "difficulty": "edge_case"
+  }
+]

@@ -1,0 +1,5 @@
+deepeval>=4.3.7
+openai>=1.50.0
+google-genai>=1.0.0
+python-dotenv>=1.2.4
+

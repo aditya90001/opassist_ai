@@ -46,6 +46,22 @@ def test_model_loaded_once_per_process():
     assert m1 is m2
 
 
+def test_hf_inference_api_mode_returns_normalized_384d_vectors(monkeypatch):
+    monkeypatch.setenv("HF_TOKEN", "hf_test_token")
+
+    class FakeResp:
+        status_code = 200
+
+        @staticmethod
+        def json():
+            return [[2.0] * 384]
+
+    monkeypatch.setattr(vector_db.requests, "post", lambda *args, **kwargs: FakeResp())
+    vec = vector_db.embeddings.embed_query("VPN connection issue")
+    assert len(vec) == 384
+    assert math.isclose(_l2_norm(vec), 1.0, rel_tol=1e-4, abs_tol=1e-4)
+
+
 def test_ingest_and_retrieve_with_minilm_in_temp_collection(tmp_path, monkeypatch):
     doc_file = tmp_path / "leave_policy.txt"
     doc_file.write_text(
@@ -54,34 +70,43 @@ def test_ingest_and_retrieve_with_minilm_in_temp_collection(tmp_path, monkeypatc
         encoding="utf-8",
     )
 
-    chroma_dir = tmp_path / "chroma_test_db"
-    collection_name = "test-minilm-collection"
+    stored_vectors = []
 
-    def temp_get_collection(collection_name: str | None = None):
-        client = chromadb.PersistentClient(path=str(chroma_dir))
-        return client.get_or_create_collection(
-            name=collection_name or "test-minilm-collection",
-            metadata={"hnsw:space": "cosine"},
-        )
+    class FakePineconeIndex:
+        def upsert(self, vectors, namespace="default"):
+            stored_vectors.extend(vectors)
 
-    monkeypatch.setattr(ingest, "get_collection", temp_get_collection)
-    monkeypatch.setattr(vector_db, "get_collection", temp_get_collection)
+        def query(self, vector, top_k=4, include_metadata=True, namespace="default", filter=None):
+            # Cosine similarity via dot product (vectors are L2-normalized)
+            scored = []
+            for rec in stored_vectors:
+                sim = sum(a * b for a, b in zip(vector, rec["values"]))
+                scored.append({"id": rec["id"], "score": sim, "metadata": rec["metadata"]})
+            scored.sort(key=lambda x: x["score"], reverse=True)
+            return {"matches": scored[:top_k]}
+
+    fake_index = FakePineconeIndex()
+    monkeypatch.setattr(ingest, "ensure_index_exists", lambda index_name=None: "test-index")
+    monkeypatch.setattr(ingest, "get_index", lambda index_name=None: fake_index)
+    monkeypatch.setattr(vector_db, "get_index", lambda index_name=None: fake_index)
 
     summary = ingest.ingest_documents(
         str(doc_file),
-        collection_name=collection_name,
-        batch_size=2,
+        index_name="test-index",
+        namespace="test-ns",
+        embed_batch_size=2,
     )
     assert summary["files_processed"] == 1
     assert summary["chunks_ingested"] >= 1
 
-    hits, trace = vector_db.search_chroma(
+    hits, trace = vector_db.search_pinecone(
         "How many paid annual leave days do employees get?",
         top_k=1,
-        collection_name=collection_name,
+        index_name="test-index",
+        namespace="test-ns",
     )
     assert len(hits) == 1
     assert hits[0]["source_type"] == "pinecone"
     assert hits[0]["title"] == "leave_policy.txt"
     assert hits[0]["score_pct"] > 0.0
-    assert collection_name in trace["text"]
+    assert "test-index" in trace["text"]

@@ -20,10 +20,10 @@ api.app.dependency_overrides[api.get_current_user] = lambda: {
 client = TestClient(api.app)
 
 
-def test_empty_and_whitespace_query_rejected_before_routing_or_rag():
+def test_empty_and_whitespace_query_rejected_before_routing_or_rag(monkeypatch):
     mock_graph = MagicMock()
     mock_graph.ainvoke = AsyncMock()
-    api.app.state.rag_graph = mock_graph
+    monkeypatch.setattr(api.app.state, "rag_graph", mock_graph, raising=False)
 
     for bad_query in ["", "   ", "\n\t  "]:
         with patch.object(api, "route_intent") as mock_router:
@@ -37,10 +37,10 @@ def test_empty_and_whitespace_query_rejected_before_routing_or_rag():
         mock_graph.ainvoke.assert_not_called()
 
 
-def test_control_chars_rejected_before_routing_or_rag():
+def test_control_chars_rejected_before_routing_or_rag(monkeypatch):
     mock_graph = MagicMock()
     mock_graph.ainvoke = AsyncMock()
-    api.app.state.rag_graph = mock_graph
+    monkeypatch.setattr(api.app.state, "rag_graph", mock_graph, raising=False)
 
     with patch.object(api, "route_intent") as mock_router:
         res = client.post(
@@ -53,10 +53,10 @@ def test_control_chars_rejected_before_routing_or_rag():
     mock_graph.ainvoke.assert_not_called()
 
 
-def test_query_over_max_length_rejected_before_routing_or_rag():
+def test_query_over_max_length_rejected_before_routing_or_rag(monkeypatch):
     mock_graph = MagicMock()
     mock_graph.ainvoke = AsyncMock()
-    api.app.state.rag_graph = mock_graph
+    monkeypatch.setattr(api.app.state, "rag_graph", mock_graph, raising=False)
 
     too_long = "a" * (guardrails.MAX_QUERY_LENGTH + 1)
     with patch.object(api, "route_intent") as mock_router:
@@ -70,10 +70,10 @@ def test_query_over_max_length_rejected_before_routing_or_rag():
     mock_graph.ainvoke.assert_not_called()
 
 
-def test_exact_conversational_intents_bypass_rag():
+def test_exact_conversational_intents_bypass_rag(monkeypatch):
     mock_graph = MagicMock()
     mock_graph.ainvoke = AsyncMock()
-    api.app.state.rag_graph = mock_graph
+    monkeypatch.setattr(api.app.state, "rag_graph", mock_graph, raising=False)
 
     cases = [
         ("Hi!", "greeting"),
@@ -98,7 +98,7 @@ def test_exact_conversational_intents_bypass_rag():
         mock_graph.ainvoke.assert_not_called()
 
 
-def test_mixed_query_reaches_rag_pipeline():
+def test_mixed_query_reaches_rag_pipeline(monkeypatch):
     fake_result = {
         "answer": "Please reconnect your VPN client [1].",
         "citations": [{"id": 1, "type": "pinecone", "title": "IT-Guide.pdf", "score_pct": 88.0, "ref": "page 2"}],
@@ -106,7 +106,7 @@ def test_mixed_query_reaches_rag_pipeline():
     }
     mock_graph = MagicMock()
     mock_graph.ainvoke = AsyncMock(return_value=fake_result)
-    api.app.state.rag_graph = mock_graph
+    monkeypatch.setattr(api.app.state, "rag_graph", mock_graph, raising=False)
 
     with patch.object(api, "ensure_conversation", new=AsyncMock(return_value={"id": "t-mixed"})), \
          patch.object(api, "add_message", new=AsyncMock()):
@@ -127,10 +127,10 @@ def test_intent_router_unit_non_match():
     assert intent_router.route_intent("hello")[0] == "greeting"
 
 
-def test_prompt_injection_blocked_before_routing_or_rag():
+def test_prompt_injection_blocked_before_routing_or_rag(monkeypatch):
     mock_graph = MagicMock()
     mock_graph.ainvoke = AsyncMock()
-    api.app.state.rag_graph = mock_graph
+    monkeypatch.setattr(api.app.state, "rag_graph", mock_graph, raising=False)
 
     with patch.object(api, "route_intent") as mock_router:
         res = client.post(
