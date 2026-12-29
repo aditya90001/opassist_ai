@@ -55,32 +55,40 @@ def _seed_pinecone_sync() -> None:
         print(f"[startup] Auto-ingest skipped: {exc}")
 
 
-@asynccontextmanager
-async def lifespan(app: FastAPI):
-    """Initialize Neon PostgreSQL pool, AsyncPostgresSaver, and app tables."""
-    print("[startup] Opening Neon PostgreSQL connection pool...")
+async def _init_db_and_seed(app: FastAPI) -> None:
+    """Open Neon pool, run checkpointer/table setup, and seed Pinecone."""
+    print("[startup] Opening Neon PostgreSQL connection pool...", flush=True)
     pool = create_async_pool()
     await pool.open(wait=True, timeout=20.0)
+    print("[startup] Running AsyncPostgresSaver.setup()...", flush=True)
+    checkpointer = AsyncPostgresSaver(pool)
+    await checkpointer.setup()
+    print("[startup] Initializing application tables...", flush=True)
+    await init_app_tables(pool)
+
+    app.state.db_pool = pool
+    app.state.checkpointer = checkpointer
+    app.state.rag_graph = compile_rag_graph(checkpointer)
+    print("[startup] Database and LangGraph ready.", flush=True)
+
+    await asyncio.to_thread(_seed_pinecone_sync)
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    """Bind port immediately, initialize Neon pool & AsyncPostgresSaver, and close cleanly."""
+    app.state.db_pool = None
+    app.state.rag_graph = None
+    init_task = asyncio.create_task(_init_db_and_seed(app))
+    app.state.init_task = init_task
     try:
-        print("[startup] Running AsyncPostgresSaver.setup()...")
-        checkpointer = AsyncPostgresSaver(pool)
-        await checkpointer.setup()
-        print("[startup] Initializing application tables...")
-        await init_app_tables(pool)
-
-        app.state.db_pool = pool
-        app.state.checkpointer = checkpointer
-        app.state.rag_graph = compile_rag_graph(checkpointer)
-        print("[startup] Database and LangGraph ready.")
-
-        # Seed Pinecone in background so Uvicorn binds $PORT immediately
-        seed_task = asyncio.create_task(asyncio.to_thread(_seed_pinecone_sync))
-        try:
-            yield
-        finally:
-            seed_task.cancel()
+        yield
     finally:
-        await pool.close()
+        if not init_task.done():
+            init_task.cancel()
+        pool = getattr(app.state, "db_pool", None)
+        if pool is not None:
+            await pool.close()
 
 
 app = FastAPI(title="RAG Backend API", lifespan=lifespan)
@@ -133,7 +141,20 @@ class ChatResponse(BaseModel):
     conversation_id: str
 
 
-def _get_pool(request: Request):
+async def _ensure_initialized(request: Request):
+    init_task = getattr(request.app.state, "init_task", None)
+    if init_task is not None and not init_task.done():
+        try:
+            await init_task
+        except Exception as exc:
+            raise HTTPException(
+                status_code=503,
+                detail=f"Service initialization failed ({type(exc).__name__}).",
+            )
+
+
+async def _get_pool(request: Request):
+    await _ensure_initialized(request)
     pool = getattr(request.app.state, "db_pool", None)
     if pool is None:
         raise HTTPException(
@@ -159,7 +180,7 @@ async def get_current_user(
     except jwt.PyJWTError:
         raise HTTPException(status_code=401, detail="Invalid or expired authentication token.")
 
-    pool = _get_pool(request)
+    pool = await _get_pool(request)
     try:
         user = await get_user_by_id(pool, user_id)
     except Exception:
@@ -183,7 +204,7 @@ def list_models():
 @app.post("/api/auth/register", response_model=AuthResponse)
 @limiter.limit("10/minute")
 async def register(request: Request, body: AuthRequest):
-    pool = _get_pool(request)
+    pool = await _get_pool(request)
     try:
         user = await create_user(pool, body.email, body.password)
     except ValueError as exc:
@@ -198,7 +219,7 @@ async def register(request: Request, body: AuthRequest):
 @app.post("/api/auth/login", response_model=AuthResponse)
 @limiter.limit("15/minute")
 async def login(request: Request, body: AuthRequest):
-    pool = _get_pool(request)
+    pool = await _get_pool(request)
     try:
         user = await authenticate_user(pool, body.email, body.password)
     except Exception:
@@ -221,7 +242,7 @@ async def get_conversations(
     request: Request,
     current_user: Dict[str, Any] = Depends(get_current_user),
 ):
-    pool = _get_pool(request)
+    pool = await _get_pool(request)
     try:
         conversations = await list_user_conversations(pool, current_user["id"])
         return {"conversations": conversations}
@@ -235,7 +256,7 @@ async def create_conversation(
     body: Optional[ConversationCreateRequest] = None,
     current_user: Dict[str, Any] = Depends(get_current_user),
 ):
-    pool = _get_pool(request)
+    pool = await _get_pool(request)
     conv_id = str(uuid.uuid4())
     title = (body.title if body and body.title else "New Conversation").strip() or "New Conversation"
     try:
@@ -251,7 +272,7 @@ async def get_messages(
     request: Request,
     current_user: Dict[str, Any] = Depends(get_current_user),
 ):
-    pool = _get_pool(request)
+    pool = await _get_pool(request)
     try:
         messages = await get_conversation_messages(pool, conversation_id, current_user["id"])
         return {"conversation_id": conversation_id, "messages": messages}
@@ -275,7 +296,7 @@ async def chat(
     if validation_error:
         raise HTTPException(status_code=400, detail=validation_error)
 
-    pool = _get_pool(request)
+    pool = await _get_pool(request)
     conversation_id = req.conversation_id or req.thread_id or str(uuid.uuid4())
 
     try:

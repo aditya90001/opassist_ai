@@ -27,7 +27,7 @@ def create_async_pool(database_url: Optional[str] = None) -> AsyncConnectionPool
         max_size=10,
         open=False,
         timeout=15.0,
-        kwargs={"autocommit": True, "prepare_threshold": 0},
+        kwargs={"autocommit": True, "prepare_threshold": 0, "connect_timeout": 10},
     )
 
 
