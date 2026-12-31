@@ -71,7 +71,8 @@ async def _init_db_and_seed(app: FastAPI) -> None:
     app.state.rag_graph = compile_rag_graph(checkpointer)
     print("[startup] Database and LangGraph ready.", flush=True)
 
-    await asyncio.to_thread(_seed_pinecone_sync)
+    # Run Pinecone check/seeding separately so auth & chat endpoints don't block on it
+    app.state.seed_task = asyncio.create_task(asyncio.to_thread(_seed_pinecone_sync))
 
 
 @asynccontextmanager
@@ -79,6 +80,7 @@ async def lifespan(app: FastAPI):
     """Bind port immediately, initialize Neon pool & AsyncPostgresSaver, and close cleanly."""
     app.state.db_pool = None
     app.state.rag_graph = None
+    app.state.seed_task = None
     init_task = asyncio.create_task(_init_db_and_seed(app))
     app.state.init_task = init_task
     try:
@@ -86,6 +88,9 @@ async def lifespan(app: FastAPI):
     finally:
         if not init_task.done():
             init_task.cancel()
+        seed_task = getattr(app.state, "seed_task", None)
+        if seed_task is not None and not seed_task.done():
+            seed_task.cancel()
         pool = getattr(app.state, "db_pool", None)
         if pool is not None:
             await pool.close()
