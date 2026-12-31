@@ -15,6 +15,7 @@ Features:
 """
 from __future__ import annotations
 
+import argparse
 import csv
 import hashlib
 import json
@@ -53,8 +54,8 @@ RUNS = int(_clean_env("RUNS", "1"))
 
 GOOGLE_API_KEY = _clean_env("GOOGLE_API_KEY", "")
 GROQ_API_KEY = _clean_env("GROQ_API_KEY", "")
-GEMINI_JUDGE_MODEL = _clean_env("GEMINI_JUDGE_MODEL", "gemini-2.5-flash")
-GROQ_JUDGE_MODEL = _clean_env("GROQ_JUDGE_MODEL", "llama-3.3-70b-versatile")
+GEMINI_JUDGE_MODEL = _clean_env("GEMINI_JUDGE_MODEL", "gemini-3.5-flash-lite")
+GROQ_JUDGE_MODEL = _clean_env("GROQ_JUDGE_MODEL", "openai/gpt-oss-120b")
 JUDGE_PROVIDER = _clean_env("JUDGE_PROVIDER", "gemini").lower()
 ENABLE_GROQ_FALLBACK = _clean_env("ENABLE_GROQ_FALLBACK", "true").lower() in ("1", "true", "yes")
 
@@ -215,16 +216,57 @@ class GroqJudgeLLM(DeepEvalBaseLLM):
         return f"groq/{self.model_name}"
 
 
+class GeminiJudgeLLM(DeepEvalBaseLLM):
+    """Gemini judge using google-genai v1beta API at temperature=0."""
+
+    def __init__(self, model_name: str = GEMINI_JUDGE_MODEL, api_key: str = GOOGLE_API_KEY):
+        if not api_key:
+            raise ValueError("GOOGLE_API_KEY is missing for Gemini judge.")
+        self.model_name = model_name
+        self.api_key = api_key
+        self._client = None
+
+    def load_model(self):
+        if self._client is None:
+            from google import genai
+
+            self._client = genai.Client(
+                api_key=self.api_key,
+                http_options={"api_version": "v1alpha"},
+            )
+        return self._client
+
+    def generate(self, prompt: str, schema: Any = None) -> Any:
+        from google.genai import types
+
+        client = self.load_model()
+        cfg = types.GenerateContentConfig(temperature=0)
+        if schema is not None:
+            cfg.response_mime_type = "application/json"
+            cfg.response_schema = schema
+        resp = client.models.generate_content(
+            model=self.model_name,
+            contents=prompt,
+            config=cfg,
+        )
+        text = resp.text or ""
+        if schema is not None:
+            return schema.model_validate_json(text)
+        return text
+
+    async def a_generate(self, prompt: str, schema: Any = None) -> Any:
+        import asyncio
+
+        return await asyncio.to_thread(self.generate, prompt, schema)
+
+    def get_model_name(self) -> str:
+        return f"gemini/{self.model_name}"
+
+
 def build_judge(provider: str) -> tuple[DeepEvalBaseLLM, str]:
     """Instantiate centralized judge model without altering metric logic."""
     if provider == "gemini":
-        if not GOOGLE_API_KEY:
-            raise ValueError("GOOGLE_API_KEY is missing for Gemini judge.")
-        model = GeminiModel(
-            model=GEMINI_JUDGE_MODEL,
-            api_key=GOOGLE_API_KEY,
-            temperature=0,
-        )
+        model = GeminiJudgeLLM(model_name=GEMINI_JUDGE_MODEL, api_key=GOOGLE_API_KEY)
         return model, f"gemini/{GEMINI_JUDGE_MODEL}"
     if provider == "groq":
         model = GroqJudgeLLM(model_name=GROQ_JUDGE_MODEL, api_key=GROQ_API_KEY)
@@ -407,6 +449,7 @@ def _run_deepeval_primary_metrics(
             if name == "answer_relevancy"
             else test_case
         )
+        logger.info("  -> Measuring DeepEval metric: %s", name)
         _with_retry(lambda m=metric, t=tc: m.measure(t))
         val = round(float(metric.score or 0.0), 4)
         reason = str(getattr(metric, "reason", "") or "")
@@ -645,8 +688,10 @@ def _evaluate_with_fallback(fn_with_judge):
         raise
 
 
-def run_evaluation_pipeline() -> None:
+def run_evaluation_pipeline(limit: Optional[int] = None) -> None:
     dataset = load_and_validate_dataset(Path(GOLDEN_DATASET_PATH))
+    if limit is not None and limit > 0:
+        dataset = dataset[:limit]
     csv_path = Path(RESULTS_CSV_PATH)
     cache = JudgeCache(Path(CACHE_PATH))
 
@@ -666,9 +711,11 @@ def run_evaluation_pipeline() -> None:
 
         logger.info("[%d/%d] Evaluating: %s", idx, len(dataset), question[:80])
         try:
+            logger.info("  -> Running RAG pipeline (retrieve + generate)...")
             rag_out = run_rag(question)
             generated_answer = rag_out["answer"]
             retrieved_chunks = rag_out["retrieved_chunks"]
+            logger.info("  -> RAG done (%d chunks, %d chars answer)", len(retrieved_chunks), len(generated_answer))
 
             run_records: list[dict[str, Any]] = []
             used_judge_id = ""
@@ -817,4 +864,12 @@ def _print_summary(rows: list[dict[str, Any]], csv_path: Path) -> None:
 
 
 if __name__ == "__main__":
-    run_evaluation_pipeline()
+    parser = argparse.ArgumentParser(description="Run DeepEval RAG evaluation pipeline.")
+    parser.add_argument(
+        "--limit",
+        type=int,
+        default=None,
+        help="Optional max number of golden questions to evaluate (e.g. --limit 3).",
+    )
+    args = parser.parse_args()
+    run_evaluation_pipeline(limit=args.limit)

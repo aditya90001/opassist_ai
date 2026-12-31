@@ -42,6 +42,8 @@ class SentenceTransformerEmbeddings:
         self._lock = threading.Lock()
 
     def _hf_token(self) -> str:
+        if os.getenv("USE_LOCAL_EMBEDDINGS", "").lower() in ("1", "true", "yes"):
+            return ""
         return (os.getenv("HF_TOKEN") or os.getenv("HUGGINGFACEHUB_API_TOKEN") or HF_TOKEN or "").strip()
 
     def _get_model(self):
@@ -186,6 +188,25 @@ def ensure_index_exists(
     return target_index
 
 
+def _resolve_index_host(target_index: str) -> str:
+    """Resolve Pinecone data-plane host via explicit env var or control-plane REST with timeout."""
+    env_host = os.getenv("PINECONE_HOST", "").strip()
+    if env_host:
+        return env_host
+    resp = requests.get(
+        f"https://api.pinecone.io/indexes/{target_index}",
+        headers={"Api-Key": PINECONE_API_KEY or ""},
+        timeout=10,
+    )
+    if resp.status_code == 200:
+        host = resp.json().get("host", "")
+        if host:
+            return host
+    raise RuntimeError(
+        f"Unable to resolve Pinecone host for '{target_index}' (HTTP {resp.status_code}): {resp.text[:200]}"
+    )
+
+
 def get_index(index_name: str | None = None):
     """Return a cached Pinecone Index connection (never creates an index per request)."""
     global _pc_index, _pc_index_name
@@ -194,9 +215,8 @@ def get_index(index_name: str | None = None):
         with _pc_lock:
             if _pc_index is None or _pc_index_name != target_index:
                 pc = _get_pinecone_client()
-                desc = pc.describe_index(target_index)
-                host = desc.get("host") if isinstance(desc, dict) else getattr(desc, "host", None)
-                _pc_index = pc.Index(host=host) if host else pc.Index(target_index)
+                host = _resolve_index_host(target_index)
+                _pc_index = pc.Index(host=host)
                 _pc_index_name = target_index
     return _pc_index
 
@@ -277,16 +297,37 @@ def search_pinecone(
         )
 
     try:
-        index = get_index(index_name=target_index)
-        query_kwargs: dict[str, Any] = {
+        # Use Pinecone's data-plane REST endpoint directly so the query has
+        # an explicit connection/read timeout instead of relying on SDK defaults.
+        host = _resolve_index_host(target_index).strip().rstrip("/")
+        if host.startswith("https://"):
+            query_url = f"{host}/query"
+        elif host.startswith("http://"):
+            query_url = f"https://{host.removeprefix('http://')}/query"
+        else:
+            query_url = f"https://{host}/query"
+
+        payload: dict[str, Any] = {
             "vector": query_embedding,
-            "top_k": top_k,
-            "include_metadata": True,
+            "topK": top_k,
+            "includeMetadata": True,
             "namespace": target_ns,
         }
         if metadata_filter:
-            query_kwargs["filter"] = metadata_filter
-        results = index.query(**query_kwargs)
+            payload["filter"] = metadata_filter
+
+        response = requests.post(
+            query_url,
+            headers={
+                "Api-Key": PINECONE_API_KEY,
+                "Content-Type": "application/json",
+                "Accept": "application/json",
+            },
+            json=payload,
+            timeout=(3, 10),  # connect timeout, read timeout
+        )
+        response.raise_for_status()
+        results = response.json()
     except Exception as exc:
         return [], {
             "heading": "Pinecone Vector Retrieval",
