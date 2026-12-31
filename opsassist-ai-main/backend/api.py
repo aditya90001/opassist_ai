@@ -214,7 +214,8 @@ async def register(request: Request, body: AuthRequest):
         user = await create_user(pool, body.email, body.password)
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc))
-    except Exception:
+    except Exception as exc:
+        print(f"[auth/register] DB error: {type(exc).__name__}: {exc}", flush=True)
         raise HTTPException(status_code=503, detail="Database temporarily unavailable.")
 
     token = create_access_token(user["id"], user["email"])
@@ -227,7 +228,8 @@ async def login(request: Request, body: AuthRequest):
     pool = await _get_pool(request)
     try:
         user = await authenticate_user(pool, body.email, body.password)
-    except Exception:
+    except Exception as exc:
+        print(f"[auth/login] DB error: {type(exc).__name__}: {exc}", flush=True)
         raise HTTPException(status_code=503, detail="Database temporarily unavailable.")
 
     if not user:
