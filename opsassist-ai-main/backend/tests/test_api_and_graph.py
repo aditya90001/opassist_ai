@@ -168,13 +168,23 @@ def test_upload_disabled_for_end_users():
     assert not (api.UPLOAD_DIR / "sample_test.txt").exists()
 
 
-def test_empty_pinecone_collection():
-    empty_index = MagicMock()
-    empty_index.query.return_value = {"matches": []}
+def test_empty_pinecone_collection(monkeypatch):
+    class EmptyResp:
+        status_code = 200
 
-    with patch.object(vector_db, "get_index", return_value=empty_index), \
-         patch.object(vector_db.embeddings, "embed_query", return_value=[0.01] * 384):
-        hits, trace = vector_db.search_chroma("any query", top_k=4)
+        @staticmethod
+        def raise_for_status():
+            return None
+
+        @staticmethod
+        def json():
+            return {"matches": []}
+
+    monkeypatch.setattr(vector_db, "_resolve_index_host", lambda target_index: "test.pinecone.io")
+    monkeypatch.setattr(vector_db.requests, "post", lambda *args, **kwargs: EmptyResp())
+    monkeypatch.setattr(vector_db.embeddings, "embed_query", lambda q: [0.01] * 384)
+
+    hits, trace = vector_db.search_chroma("any query", top_k=4)
 
     assert hits == []
     assert "0 chunks" in trace["text"].lower()

@@ -24,8 +24,7 @@ JWT_EXPIRE_HOURS = int(os.getenv("JWT_EXPIRE_HOURS", "24"))
 
 TAVILY_API_KEY = os.getenv("TAVILY_API_KEY")
 
-EMBED_MODEL = "sentence-transformers/all-MiniLM-L6-v2"  # 384-dim vectors
-HF_TOKEN = os.getenv("HF_TOKEN") or os.getenv("HUGGINGFACEHUB_API_TOKEN")
+EMBED_MODEL = os.getenv("EMBED_MODEL", "gemini-embedding-001")  # 384-dim vectors via Gemini API
 RAG_TOP_K = 4
 
 GROQ_API_KEY = os.getenv("GROQ_API_KEY")

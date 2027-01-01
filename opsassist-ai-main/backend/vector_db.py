@@ -7,7 +7,7 @@ import requests
 
 from config import (
     EMBED_MODEL,
-    HF_TOKEN,
+    GOOGLE_API_KEY,
     PINECONE_API_KEY,
     PINECONE_CLOUD,
     PINECONE_INDEX_NAME,
@@ -26,34 +26,26 @@ def _l2_normalize(vec: list[float]) -> list[float]:
     return [v / norm for v in vec]
 
 
-class SentenceTransformerEmbeddings:
-    """Thread-safe lazy wrapper for ``sentence-transformers/all-MiniLM-L6-v2``.
+class GeminiEmbeddings:
+    """Zero-ML-RAM hosted embeddings using Google Gemini ``gemini-embedding-001``.
 
-    - When ``HF_TOKEN`` is configured (recommended on Render 512 MB), calls the
-      Hugging Face Inference API so PyTorch/CUDA are never loaded into RAM.
-    - Otherwise loads ``SentenceTransformer`` once per process locally.
-    Produces 384-dimensional L2-normalized vectors and fails loudly on errors.
+    Produces 384-dimensional L2-normalized vectors for both document ingestion
+    (``RETRIEVAL_DOCUMENT``) and query encoding (``RETRIEVAL_QUERY``) so the
+    backend fits comfortably inside Render's 512 MB RAM tier. Fails loudly on
+    missing API key, API errors, or dimension mismatches.
     """
 
     def __init__(self, model_name: str = EMBED_MODEL, expected_dim: int = EXPECTED_EMBED_DIM):
-        self.model_name = model_name
+        self.model_name = model_name.removeprefix("models/")
         self.expected_dim = expected_dim
-        self._model = None
-        self._lock = threading.Lock()
 
-    def _hf_token(self) -> str:
-        if os.getenv("USE_LOCAL_EMBEDDINGS", "").lower() in ("1", "true", "yes"):
-            return ""
-        return (os.getenv("HF_TOKEN") or os.getenv("HUGGINGFACEHUB_API_TOKEN") or HF_TOKEN or "").strip()
-
-    def _get_model(self):
-        if self._model is None:
-            with self._lock:
-                if self._model is None:
-                    from sentence_transformers import SentenceTransformer
-
-                    self._model = SentenceTransformer(self.model_name)
-        return self._model
+    def _api_key(self) -> str:
+        key = (os.getenv("GOOGLE_API_KEY") or GOOGLE_API_KEY or "").strip()
+        if not key:
+            raise ValueError(
+                "GOOGLE_API_KEY is not configured. Set it in backend/.env or Render Environment Variables."
+            )
+        return key
 
     def _validate_dim(self, dim: int) -> None:
         if dim != self.expected_dim:
@@ -61,68 +53,54 @@ class SentenceTransformerEmbeddings:
                 f"Expected {self.expected_dim}-dim embeddings from '{self.model_name}', got {dim}."
             )
 
-    def _embed_via_hf_api(self, texts: list[str]) -> list[list[float]]:
-        token = self._hf_token()
-        url = f"https://router.huggingface.co/hf-inference/models/{self.model_name}/pipeline/feature-extraction"
+    def _batch_embed(self, texts: list[str], task_type: str) -> list[list[float]]:
+        key = self._api_key()
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{self.model_name}:batchEmbedContents"
+        payload = {
+            "requests": [
+                {
+                    "model": f"models/{self.model_name}",
+                    "content": {"parts": [{"text": text}]},
+                    "taskType": task_type,
+                    "outputDimensionality": self.expected_dim,
+                }
+                for text in texts
+            ]
+        }
         resp = requests.post(
             url,
-            headers={"Authorization": f"Bearer {token}"},
-            json={"inputs": texts, "options": {"wait_for_model": True}},
-            timeout=30,
+            params={"key": key},
+            json=payload,
+            timeout=(5, 30),
         )
         if resp.status_code != 200:
             raise RuntimeError(
-                f"Hugging Face Inference API failed (HTTP {resp.status_code}): {resp.text[:200]}"
+                f"Gemini Embeddings API failed (HTTP {resp.status_code}): {resp.text[:200]}"
             )
-        raw = resp.json()
-        if not isinstance(raw, list) or len(raw) != len(texts):
-            raise ValueError("Unexpected response shape from Hugging Face Inference API.")
+        raw_embeddings = resp.json().get("embeddings")
+        if not isinstance(raw_embeddings, list) or len(raw_embeddings) != len(texts):
+            raise ValueError("Unexpected response shape from Gemini Embeddings API.")
 
         normalized: list[list[float]] = []
-        for row in raw:
-            # Handle token-level 2D output if returned instead of pooled 1D vector
-            if row and isinstance(row[0], list):
-                dim = len(row[0])
-                vec = [sum(tok[i] for tok in row) / len(row) for i in range(dim)]
-            else:
-                vec = [float(x) for x in row]
+        for item in raw_embeddings:
+            vec = [float(x) for x in item.get("values", [])]
             self._validate_dim(len(vec))
             normalized.append(_l2_normalize(vec))
         return normalized
 
     def embed_query(self, text: str) -> list[float]:
-        if self._hf_token():
-            return self._embed_via_hf_api([text])[0]
-        model = self._get_model()
-        vec = model.encode(
-            text,
-            normalize_embeddings=True,
-            convert_to_numpy=True,
-        )
-        self._validate_dim(int(vec.shape[0]))
-        return vec.tolist()
+        return self._batch_embed([text], task_type="RETRIEVAL_QUERY")[0]
 
     def embed_documents(self, texts: list[str], batch_size: int = 32) -> list[list[float]]:
         if not texts:
             return []
-        if self._hf_token():
-            out: list[list[float]] = []
-            for i in range(0, len(texts), batch_size):
-                out.extend(self._embed_via_hf_api(texts[i : i + batch_size]))
-            return out
-        model = self._get_model()
-        vectors = model.encode(
-            texts,
-            batch_size=batch_size,
-            normalize_embeddings=True,
-            convert_to_numpy=True,
-            show_progress_bar=False,
-        )
-        self._validate_dim(int(vectors.shape[1]))
-        return vectors.tolist()
+        out: list[list[float]] = []
+        for i in range(0, len(texts), batch_size):
+            out.extend(self._batch_embed(texts[i : i + batch_size], task_type="RETRIEVAL_DOCUMENT"))
+        return out
 
 
-embeddings = SentenceTransformerEmbeddings(model_name=EMBED_MODEL)
+embeddings = GeminiEmbeddings(model_name=EMBED_MODEL)
 
 # Thread-safe singleton Pinecone client & index cache (reused across requests)
 _pc_lock = threading.Lock()

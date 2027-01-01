@@ -17,25 +17,55 @@ def _fake_vec(val: float = 0.01, dim: int = 384) -> list[float]:
     return [val] * dim
 
 
+def _mock_pinecone_rest(monkeypatch, payload_or_exc):
+    captured = {}
+
+    def fake_post(url, headers=None, json=None, timeout=None):
+        captured["url"] = url
+        captured["headers"] = headers
+        captured["json"] = json
+        captured["timeout"] = timeout
+        if isinstance(payload_or_exc, Exception):
+            raise payload_or_exc
+
+        class FakeResp:
+            status_code = 200
+
+            @staticmethod
+            def raise_for_status():
+                return None
+
+            @staticmethod
+            def json():
+                return payload_or_exc
+
+        return FakeResp()
+
+    monkeypatch.setattr(vector_db, "_resolve_index_host", lambda target_index: "test.pinecone.io")
+    monkeypatch.setattr(vector_db.requests, "post", fake_post)
+    return captured
+
+
 def test_search_pinecone_returns_formatted_hits_and_trace(monkeypatch):
-    mock_index = MagicMock()
-    mock_index.query.return_value = {
-        "matches": [
-            {
-                "id": "chunk-1",
-                "score": 0.9123,
-                "metadata": {
-                    "source": "HR-Policy.pdf",
-                    "page": 4,
-                    "text": "Annual leave is 20 days per year.",
-                    "document_type": "pdf",
-                    "category": "hr",
-                    "chunk_id": "chunk-1",
-                },
-            }
-        ]
-    }
-    monkeypatch.setattr(vector_db, "get_index", lambda index_name=None: mock_index)
+    captured = _mock_pinecone_rest(
+        monkeypatch,
+        {
+            "matches": [
+                {
+                    "id": "chunk-1",
+                    "score": 0.9123,
+                    "metadata": {
+                        "source": "HR-Policy.pdf",
+                        "page": 4,
+                        "text": "Annual leave is 20 days per year.",
+                        "document_type": "pdf",
+                        "category": "hr",
+                        "chunk_id": "chunk-1",
+                    },
+                }
+            ]
+        },
+    )
     monkeypatch.setattr(vector_db.embeddings, "embed_query", lambda q: _fake_vec())
 
     hits, trace = vector_db.search_pinecone(
@@ -57,17 +87,14 @@ def test_search_pinecone_returns_formatted_hits_and_trace(monkeypatch):
     assert "Pinecone Vector Retrieval" == trace["heading"]
     assert "test-ns" in trace["text"]
 
-    mock_index.query.assert_called_once()
-    call_kwargs = mock_index.query.call_args.kwargs
-    assert call_kwargs["namespace"] == "test-ns"
-    assert call_kwargs["filter"] == {"category": {"$eq": "hr"}}
-    assert call_kwargs["include_metadata"] is True
+    assert captured["url"] == "https://test.pinecone.io/query"
+    assert captured["json"]["namespace"] == "test-ns"
+    assert captured["json"]["filter"] == {"category": {"$eq": "hr"}}
+    assert captured["json"]["includeMetadata"] is True
 
 
 def test_search_pinecone_empty_results(monkeypatch):
-    mock_index = MagicMock()
-    mock_index.query.return_value = {"matches": []}
-    monkeypatch.setattr(vector_db, "get_index", lambda index_name=None: mock_index)
+    _mock_pinecone_rest(monkeypatch, {"matches": []})
     monkeypatch.setattr(vector_db.embeddings, "embed_query", lambda q: _fake_vec())
 
     hits, trace = vector_db.search_pinecone("unknown topic", top_k=3)
@@ -76,11 +103,10 @@ def test_search_pinecone_empty_results(monkeypatch):
 
 
 def test_search_pinecone_handles_missing_metadata(monkeypatch):
-    mock_index = MagicMock()
-    mock_index.query.return_value = {
-        "matches": [{"id": "m-1", "score": 0.5, "metadata": None}]
-    }
-    monkeypatch.setattr(vector_db, "get_index", lambda index_name=None: mock_index)
+    _mock_pinecone_rest(
+        monkeypatch,
+        {"matches": [{"id": "m-1", "score": 0.5, "metadata": None}]},
+    )
     monkeypatch.setattr(vector_db.embeddings, "embed_query", lambda q: _fake_vec())
 
     hits, _ = vector_db.search_pinecone("query", top_k=1)
@@ -98,9 +124,7 @@ def test_search_pinecone_invalid_dimension_raises(monkeypatch):
 
 
 def test_search_pinecone_api_error_returns_empty_and_trace(monkeypatch):
-    mock_index = MagicMock()
-    mock_index.query.side_effect = RuntimeError("Pinecone unreachable")
-    monkeypatch.setattr(vector_db, "get_index", lambda index_name=None: mock_index)
+    _mock_pinecone_rest(monkeypatch, RuntimeError("Pinecone unreachable"))
     monkeypatch.setattr(vector_db.embeddings, "embed_query", lambda q: _fake_vec())
 
     hits, trace = vector_db.search_pinecone("query", top_k=2)
