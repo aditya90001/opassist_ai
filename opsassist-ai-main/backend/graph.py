@@ -3,10 +3,12 @@ Defines the LangGraph workflow:
 START → pii_guardrail → pinecone → (if use_web_search is True) → web_search → generate → END
 Every node appends a {"heading": ..., "text": ...} entry to workflow_trace for the frontend sidebar.
 """
+import re
 from typing import TypedDict, List, Dict, Any, Annotated, Optional
 import litellm
 from langgraph.graph import StateGraph, START, END
 from langgraph.graph.message import add_messages
+from langgraph.types import interrupt
 from langchain_core.messages import HumanMessage, AIMessage
 from litellm.caching.caching import Cache
 
@@ -27,11 +29,26 @@ class RAGState(TypedDict):
     query: str
     use_web_search: bool
     tavily_max_results: int
+    requires_hr_approval: bool
     pinecone_docs: List[Dict[str, Any]]
     tavily_docs: List[Dict[str, Any]]
     answer: str
     citations: List[Dict[str, Any]]
     workflow_trace: List[Dict[str, str]]
+
+
+_LEAVE_EXCEPTION_RE = re.compile(
+    r"\b(?:leave|pto|vacation|sick\s+leave|annual\s+leave|carry\s*forward|encashment|maternity|paternity|bereavement|unpaid\s+leave|sabbatical)\b"
+    r".*\b(?:exception|extra|additional|extend|override|special\s+approval|approve|request\s+approval|more\s+than|beyond|exceed|waive)\b"
+    r"|\b(?:exception|extra|additional|extend|override|special\s+approval)\b"
+    r".*\b(?:leave|pto|vacation|sick\s+leave|annual\s+leave|carry\s*forward)\b",
+    re.IGNORECASE,
+)
+
+
+def is_leave_exception_request(query: str) -> bool:
+    """Detect whether a query is requesting a leave-policy exception requiring HR approval."""
+    return bool(_LEAVE_EXCEPTION_RE.search(query or ""))
 
 
 # 2. Nodes
@@ -186,18 +203,60 @@ def generate_node(state: RAGState) -> Dict[str, Any]:
     }
 
 
+def route_after_generate(state: RAGState) -> str:
+    """Route to HR approval interrupt if this query requests a leave-policy exception."""
+    if state.get("requires_hr_approval"):
+        return "hr_approval"
+    return END
+
+
+def hr_approval_node(state: RAGState) -> dict:
+    """Pause the LangGraph workflow via interrupt() until HR approves or rejects."""
+    trace = list(state.get("workflow_trace", []))
+    decision_payload = interrupt(
+        {
+            "type": "hr_leave_exception",
+            "question": state.get("query", ""),
+            "policy_summary": state.get("answer", ""),
+        }
+    )
+
+    decision = str((decision_payload or {}).get("decision", "rejected")).lower()
+    hr_note = str((decision_payload or {}).get("hr_note", "")).strip()
+    if decision == "approved":
+        final_text = "✅ **HR Decision: Approved**\n\nYour leave-policy exception request has been approved by HR."
+    else:
+        final_text = "❌ **HR Decision: Rejected**\n\nYour leave-policy exception request has been rejected by HR."
+    if hr_note:
+        final_text += f"\n\n**HR Note:** {hr_note}"
+
+    trace.append(
+        {
+            "heading": "HR Approval (HITL)",
+            "text": f"HR {decision} the leave-policy exception request.",
+        }
+    )
+    return {
+        "answer": final_text,
+        "workflow_trace": trace,
+        "messages": [AIMessage(content=final_text)],
+    }
+
+
 # 3. Build & Compile Graph
 builder = StateGraph(RAGState)
 builder.add_node("pii_guardrail", pii_node)
 builder.add_node("pinecone", pinecone_node)
 builder.add_node("web_search", tavily_node)
 builder.add_node("generate", generate_node)
+builder.add_node("hr_approval", hr_approval_node)
 
 builder.add_edge(START, "pii_guardrail")
 builder.add_edge("pii_guardrail", "pinecone")
 builder.add_conditional_edges("pinecone",route_after_pinecone,{"web_search": "web_search", "generate": "generate"},)
 builder.add_edge("web_search", "generate")
-builder.add_edge("generate", END)
+builder.add_conditional_edges("generate", route_after_generate, {"hr_approval": "hr_approval", END: END})
+builder.add_edge("hr_approval", END)
 
 def compile_rag_graph(checkpointer: Optional[Any] = None):
     """Compile the RAG workflow graph with the provided persistent checkpointer."""

@@ -73,6 +73,25 @@ async def init_app_tables(pool: AsyncConnectionPool) -> None:
         CREATE INDEX IF NOT EXISTS idx_messages_conv_created
             ON messages (conversation_id, created_at ASC, id ASC)
         """,
+        """
+        CREATE TABLE IF NOT EXISTS hr_requests (
+            id TEXT PRIMARY KEY,
+            conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+            user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            employee_email TEXT NOT NULL,
+            question TEXT NOT NULL,
+            policy_summary TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'approved', 'rejected')),
+            hr_note TEXT NOT NULL DEFAULT '',
+            decision_token_hash TEXT NOT NULL,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            resolved_at TIMESTAMPTZ
+        )
+        """,
+        """
+        CREATE INDEX IF NOT EXISTS idx_hr_requests_conv_created
+            ON hr_requests (conversation_id, created_at DESC)
+        """,
     ]
     async with pool.connection() as conn:
         for stmt in statements:
@@ -329,3 +348,121 @@ async def add_message(
             "UPDATE conversations SET updated_at = NOW() WHERE id = %s",
             (conversation_id,),
         )
+
+
+def _hash_token(raw_token: str) -> str:
+    return hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
+
+
+async def create_hr_request(
+    pool: AsyncConnectionPool,
+    request_id: str,
+    conversation_id: str,
+    user_id: str,
+    employee_email: str,
+    question: str,
+    policy_summary: str,
+    decision_token: str,
+) -> dict[str, Any]:
+    """Persist a pending HR HITL approval request."""
+    token_hash = _hash_token(decision_token)
+    async with pool.connection() as conn:
+        async with conn.cursor(row_factory=dict_row) as cur:
+            await cur.execute(
+                """
+                INSERT INTO hr_requests (
+                    id, conversation_id, user_id, employee_email,
+                    question, policy_summary, status, decision_token_hash
+                )
+                VALUES (%s, %s, %s, %s, %s, %s, 'pending', %s)
+                RETURNING id, conversation_id, status, created_at
+                """,
+                (
+                    request_id,
+                    conversation_id,
+                    user_id,
+                    employee_email,
+                    question,
+                    policy_summary,
+                    token_hash,
+                ),
+            )
+            row = await cur.fetchone()
+    return {
+        "id": row["id"],
+        "conversation_id": row["conversation_id"],
+        "status": row["status"],
+        "created_at": row["created_at"].isoformat(),
+    }
+
+
+async def resolve_hr_request(
+    pool: AsyncConnectionPool,
+    request_id: str,
+    decision_token: str,
+    new_status: str,
+    hr_note: str = "",
+) -> Optional[dict[str, Any]]:
+    """Atomically resolve a pending HR request if the single-use token matches."""
+    if new_status not in ("approved", "rejected"):
+        raise ValueError("Invalid HR decision status.")
+    token_hash = _hash_token(decision_token)
+    async with pool.connection() as conn:
+        async with conn.cursor(row_factory=dict_row) as cur:
+            await cur.execute(
+                """
+                UPDATE hr_requests
+                SET status = %s,
+                    hr_note = %s,
+                    resolved_at = NOW()
+                WHERE id = %s
+                  AND decision_token_hash = %s
+                  AND status = 'pending'
+                RETURNING id, conversation_id, user_id, employee_email, question, policy_summary, status, resolved_at
+                """,
+                (new_status, hr_note, request_id, token_hash),
+            )
+            row = await cur.fetchone()
+    if not row:
+        return None
+    return {
+        "id": row["id"],
+        "conversation_id": row["conversation_id"],
+        "user_id": str(row["user_id"]),
+        "employee_email": row["employee_email"],
+        "question": row["question"],
+        "policy_summary": row["policy_summary"],
+        "status": row["status"],
+        "resolved_at": row["resolved_at"].isoformat() if row["resolved_at"] else None,
+    }
+
+
+async def get_latest_hr_request(
+    pool: AsyncConnectionPool,
+    conversation_id: str,
+    user_id: str,
+) -> Optional[dict[str, Any]]:
+    """Fetch the latest HR approval request for a conversation owned by user_id."""
+    async with pool.connection() as conn:
+        async with conn.cursor(row_factory=dict_row) as cur:
+            await cur.execute(
+                """
+                SELECT id, status, question, hr_note, created_at, resolved_at
+                FROM hr_requests
+                WHERE conversation_id = %s AND user_id = %s
+                ORDER BY created_at DESC
+                LIMIT 1
+                """,
+                (conversation_id, user_id),
+            )
+            row = await cur.fetchone()
+    if not row:
+        return None
+    return {
+        "id": row["id"],
+        "status": row["status"],
+        "question": row["question"],
+        "hr_note": row["hr_note"],
+        "created_at": row["created_at"].isoformat(),
+        "resolved_at": row["resolved_at"].isoformat() if row["resolved_at"] else None,
+    }

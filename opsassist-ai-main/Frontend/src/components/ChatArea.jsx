@@ -95,10 +95,12 @@ export default function ChatArea({
   query,
   setQuery,
   loading,
+  pendingHitl,
   pineconeTopK,
   useWebSearch,
   tavilyMaxResults,
   onSend,
+  onEscalateToHR,
   onInspectTrace,
 }) {
   const scrollRef = useRef(null);
@@ -194,19 +196,56 @@ export default function ChatArea({
                           pii_detected: {piiDetected ? 'true' : 'false'}
                         </span>
                       </div>
-                      <button
-                        type="button"
-                        className="inspect-btn"
-                        onClick={() => onInspectTrace(msg)}
-                      >
-                        <GitBranch size={12} />
-                        <span>Inspect Trace</span>
-                      </button>
+                      <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+                        {onEscalateToHR && (
+                          <button
+                            type="button"
+                            className="inspect-btn"
+                            onClick={() => onEscalateToHR(msg)}
+                          >
+                            <span>Escalate to HR</span>
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          className="inspect-btn"
+                          onClick={() => onInspectTrace(msg)}
+                        >
+                          <GitBranch size={12} />
+                          <span>Inspect Trace</span>
+                        </button>
+                      </div>
                     </div>
                   </div>
                 </div>
               );
             })
+          )}
+
+          {pendingHitl?.status === 'pending' && (
+            <div
+              className="msg-bot-row"
+              role="status"
+              aria-live="polite"
+            >
+              <div className="msg-bot-avatar">
+                <Loader2 size={16} className="spin" />
+              </div>
+              <div className="msg-bot-body">
+                <div
+                  className="msg-bot-card"
+                  style={{
+                    borderColor: '#f59e0b',
+                    background: 'rgba(245, 158, 11, 0.08)',
+                  }}
+                >
+                  <strong>⏳ Waiting for HR Approval</strong>
+                  <p className="answer-p" style={{ marginTop: '6px', marginBottom: 0 }}>
+                    An approval email has been sent to HR. This chat will update automatically once HR approves or rejects your request.
+                  </p>
+                </div>
+              </div>
+            </div>
           )}
 
           {loading && (

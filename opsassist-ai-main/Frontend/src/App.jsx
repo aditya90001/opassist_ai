@@ -5,6 +5,7 @@ import { SAMPLE_RESPONSE, STATIC_FILES, STATIC_WORKFLOW } from './data';
 import {
   callChatAPI,
   createConversation,
+  escalateToHR,
   fetchConversationMessages,
   fetchConversations,
   fetchMe,
@@ -50,6 +51,7 @@ export default function App() {
   const [messages, setMessages] = useState([]);
   const [query, setQuery] = useState('');
   const [loading, setLoading] = useState(false);
+  const [pendingHitl, setPendingHitl] = useState(null);
 
   // Right panel state
   const [rightTab, setRightTab] = useState('workflow');
@@ -100,6 +102,7 @@ export default function App() {
       );
       setThreadId(convId);
       setMessages(loaded);
+      setPendingHitl(data.latest_hr_request || null);
       const lastAssistant = [...loaded].reverse().find((m) => m.role === 'assistant');
       setWorkflowSteps(lastAssistant?.trace || STATIC_WORKFLOW);
       setCitations(lastAssistant?.citations || []);
@@ -164,6 +167,7 @@ export default function App() {
     setUser(null);
     setConversations([]);
     setMessages([]);
+    setPendingHitl(null);
     setThreadId(generateClientUuid());
     setWorkflowSteps(STATIC_WORKFLOW);
     setWorkflowDone(false);
@@ -194,6 +198,7 @@ export default function App() {
       setThreadId(generateClientUuid());
     }
     setMessages([]);
+    setPendingHitl(null);
     setQuery('');
     setWorkflowSteps(STATIC_WORKFLOW);
     setWorkflowDone(false);
@@ -244,6 +249,7 @@ export default function App() {
         ...prev,
         { id: Date.now() + 1, role: 'assistant', answer: data.answer || '', citations: cites, trace, latency },
       ]);
+      setPendingHitl(data.pending_hitl || null);
       setWorkflowSteps(trace);
       setWorkflowDone(true);
       setCitations(cites);
@@ -261,6 +267,70 @@ export default function App() {
     }
 
     setLoading(false);
+  };
+
+  useEffect(() => {
+    if (demoMode || !token || !threadId || pendingHitl?.status !== 'pending') {
+      return;
+    }
+    const timer = setInterval(async () => {
+      try {
+        const data = await fetchConversationMessages(token, threadId);
+        const latest = data.latest_hr_request || null;
+        if (latest && latest.status !== 'pending') {
+          const loaded = (data.messages || []).map((m) =>
+            m.role === 'user'
+              ? { id: m.id, role: 'user', text: m.content }
+              : {
+                  id: m.id,
+                  role: 'assistant',
+                  answer: m.content,
+                  citations: m.citations || [],
+                  trace: m.workflow_trace || STATIC_WORKFLOW,
+                }
+          );
+          setMessages(loaded);
+          setPendingHitl(latest);
+          showToast(`HR decision received: ${latest.status}`);
+        }
+      } catch {
+        // Keep polling silently on transient errors
+      }
+    }, 5000);
+    return () => clearInterval(timer);
+  }, [demoMode, token, threadId, pendingHitl]);
+
+  const handleEscalateToHR = async (msg) => {
+    if (demoMode || !token) {
+      showToast('Sign in with Live API mode to escalate to HR');
+      return;
+    }
+    const idx = messages.findIndex((m) => m.id === msg.id);
+    let question = 'Employee requested HR review';
+    for (let i = idx - 1; i >= 0; i -= 1) {
+      if (messages[i].role === 'user' && messages[i].text) {
+        question = messages[i].text;
+        break;
+      }
+    }
+    try {
+      const res = await escalateToHR(
+        {
+          conversation_id: threadId,
+          question,
+          policy_summary: msg.answer || '',
+        },
+        token
+      );
+      setPendingHitl({
+        id: res.request_id,
+        status: res.status,
+        created_at: res.created_at,
+      });
+      showToast('Escalated to HR for approval');
+    } catch (err) {
+      showToast('Failed to escalate: ' + err.message);
+    }
   };
 
   const mobileDrawerOpen = (showLeft || showRight) && window.innerWidth <= 1024;
@@ -370,10 +440,12 @@ export default function App() {
             query={query}
             setQuery={setQuery}
             loading={loading}
+            pendingHitl={pendingHitl}
             pineconeTopK={pineconeTopK}
             useWebSearch={useWebSearch}
             tavilyMaxResults={tavilyMaxResults}
             onSend={handleSend}
+            onEscalateToHR={handleEscalateToHR}
             onInspectTrace={(msg) => {
               setWorkflowSteps(msg.trace);
               setCitations(msg.citations);

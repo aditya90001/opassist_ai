@@ -1,6 +1,8 @@
 import asyncio
 from contextlib import asynccontextmanager
+import html
 from pathlib import Path
+import secrets
 import sys
 from typing import Any, Dict, List, Optional
 import uuid
@@ -11,27 +13,33 @@ if sys.platform == "win32":
 import jwt
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import HTMLResponse
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
+from langgraph.types import Command
 from pydantic import BaseModel, Field
 from slowapi import Limiter, _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 from slowapi.util import get_remote_address
 
-from config import PINECONE_API_KEY
+from config import BACKEND_PUBLIC_URL, PINECONE_API_KEY
 from db import (
     add_message,
     authenticate_user,
     create_access_token,
     create_async_pool,
+    create_hr_request,
     create_user,
     decode_access_token,
     ensure_conversation,
     get_conversation_messages,
+    get_latest_hr_request,
     get_user_by_id,
     init_app_tables,
     list_user_conversations,
+    resolve_hr_request,
 )
-from graph import compile_rag_graph
+from email_service import send_hr_approval_email
+from graph import compile_rag_graph, is_leave_exception_request
 from guardrails import validate_query
 from ingest import ingest_documents
 from intent_router import route_intent
@@ -144,6 +152,13 @@ class ChatResponse(BaseModel):
     workflow_trace: List[Dict[str, str]]
     thread_id: str
     conversation_id: str
+    pending_hitl: Optional[Dict[str, Any]] = None
+
+
+class HREscalateRequest(BaseModel):
+    conversation_id: str
+    question: str
+    policy_summary: str = ""
 
 
 async def _ensure_initialized(request: Request):
@@ -282,7 +297,12 @@ async def get_messages(
     pool = await _get_pool(request)
     try:
         messages = await get_conversation_messages(pool, conversation_id, current_user["id"])
-        return {"conversation_id": conversation_id, "messages": messages}
+        latest_hr_request = await get_latest_hr_request(pool, conversation_id, current_user["id"])
+        return {
+            "conversation_id": conversation_id,
+            "messages": messages,
+            "latest_hr_request": latest_hr_request,
+        }
     except LookupError:
         raise HTTPException(status_code=404, detail="Conversation not found.")
     except PermissionError:
@@ -359,10 +379,12 @@ async def chat(
 
     try:
         config = {"configurable": {"thread_id": conversation_id}}
+        requires_hr_approval = is_leave_exception_request(normalized_query)
         initial_state = {
             "query": normalized_query,
             "use_web_search": req.use_web_search,
             "tavily_max_results": req.tavily_max_results,
+            "requires_hr_approval": requires_hr_approval,
             "pinecone_docs": [],
             "tavily_docs": [],
             "answer": "",
@@ -373,7 +395,56 @@ async def chat(
 
         answer = result.get("answer", "")
         citations = result.get("citations", [])
-        workflow_trace = result.get("workflow_trace", [])
+        workflow_trace = list(result.get("workflow_trace", []))
+        pending_hitl = None
+
+        if result.get("__interrupt__"):
+            request_id = str(uuid.uuid4())
+            decision_token = secrets.token_urlsafe(32)
+            hr_req = await create_hr_request(
+                pool=pool,
+                request_id=request_id,
+                conversation_id=conversation_id,
+                user_id=current_user["id"],
+                employee_email=current_user["email"],
+                question=normalized_query,
+                policy_summary=answer,
+                decision_token=decision_token,
+            )
+            base_url = BACKEND_PUBLIC_URL.rstrip("/")
+            approve_url = (
+                f"{base_url}/api/hitl/decision?request_id={request_id}&token={decision_token}&action=approve"
+            )
+            reject_url = (
+                f"{base_url}/api/hitl/decision?request_id={request_id}&token={decision_token}&action=reject"
+            )
+            try:
+                await asyncio.to_thread(
+                    send_hr_approval_email,
+                    request_id=request_id,
+                    employee_email=current_user["email"],
+                    question=normalized_query,
+                    policy_summary=answer,
+                    approve_url=approve_url,
+                    reject_url=reject_url,
+                )
+            except Exception as exc:
+                raise HTTPException(
+                    status_code=502,
+                    detail=f"Failed to send HR approval email: {exc}",
+                )
+
+            workflow_trace.append(
+                {
+                    "heading": "HR Approval (HITL)",
+                    "text": "Workflow paused (interrupt). Sent approval request email to HR.",
+                }
+            )
+            pending_hitl = {
+                "id": request_id,
+                "status": "pending",
+                "created_at": hr_req["created_at"],
+            }
 
         await add_message(pool, conversation_id, "user", normalized_query)
         await add_message(
@@ -391,11 +462,168 @@ async def chat(
             workflow_trace=workflow_trace,
             thread_id=conversation_id,
             conversation_id=conversation_id,
+            pending_hitl=pending_hitl,
         )
     except HTTPException:
         raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.post("/api/hitl/escalate")
+@limiter.limit("10/minute")
+async def escalate_to_hr(
+    request: Request,
+    body: HREscalateRequest,
+    current_user: Dict[str, Any] = Depends(get_current_user),
+):
+    pool = await _get_pool(request)
+    try:
+        await ensure_conversation(
+            pool,
+            conversation_id=body.conversation_id,
+            user_id=current_user["id"],
+            title=body.question[:60] or "HR Escalation",
+        )
+    except PermissionError:
+        raise HTTPException(status_code=403, detail="You do not have access to this conversation.")
+    except Exception:
+        raise HTTPException(status_code=503, detail="Database temporarily unavailable.")
+
+    request_id = str(uuid.uuid4())
+    decision_token = secrets.token_urlsafe(32)
+    hr_req = await create_hr_request(
+        pool=pool,
+        request_id=request_id,
+        conversation_id=body.conversation_id,
+        user_id=current_user["id"],
+        employee_email=current_user["email"],
+        question=body.question,
+        policy_summary=body.policy_summary,
+        decision_token=decision_token,
+    )
+    base_url = BACKEND_PUBLIC_URL.rstrip("/")
+    approve_url = (
+        f"{base_url}/api/hitl/decision?request_id={request_id}&token={decision_token}&action=approve"
+    )
+    reject_url = (
+        f"{base_url}/api/hitl/decision?request_id={request_id}&token={decision_token}&action=reject"
+    )
+    try:
+        await asyncio.to_thread(
+            send_hr_approval_email,
+            request_id=request_id,
+            employee_email=current_user["email"],
+            question=body.question,
+            policy_summary=body.policy_summary,
+            approve_url=approve_url,
+            reject_url=reject_url,
+        )
+    except Exception as exc:
+        raise HTTPException(
+            status_code=502,
+            detail=f"Failed to send HR approval email: {exc}",
+        )
+
+    return {
+        "request_id": request_id,
+        "status": "pending",
+        "created_at": hr_req["created_at"],
+    }
+
+
+@app.get("/api/hitl/decision", response_class=HTMLResponse)
+async def hr_decision_callback(
+    request: Request,
+    request_id: str,
+    token: str,
+    action: str,
+    note: str = "",
+):
+    normalized_action = action.strip().lower()
+    if normalized_action not in ("approve", "reject"):
+        return HTMLResponse(
+            "<h2>Invalid action. Expected 'approve' or 'reject'.</h2>",
+            status_code=400,
+        )
+
+    new_status = "approved" if normalized_action == "approve" else "rejected"
+    pool = await _get_pool(request)
+    resolved = await resolve_hr_request(
+        pool=pool,
+        request_id=request_id,
+        decision_token=token,
+        new_status=new_status,
+        hr_note=note,
+    )
+    if resolved is None:
+        return HTMLResponse(
+            "<h2>Invalid, expired, or already processed HR approval link.</h2>",
+            status_code=400,
+        )
+
+    rag_graph = getattr(request.app.state, "rag_graph", None)
+    if rag_graph is not None:
+        try:
+            await rag_graph.ainvoke(
+                Command(resume={"decision": new_status, "hr_note": note}),
+                config={"configurable": {"thread_id": resolved["conversation_id"]}},
+            )
+        except Exception as exc:
+            print(f"[hitl] LangGraph resume skipped/failed: {exc}")
+
+    if new_status == "approved":
+        final_text = (
+            "✅ **HR Decision: Approved**\n\n"
+            "Your leave-policy exception request has been approved by HR."
+        )
+    else:
+        final_text = (
+            "❌ **HR Decision: Rejected**\n\n"
+            "Your leave-policy exception request has been rejected by HR."
+        )
+    if note.strip():
+        final_text += f"\n\n**HR Note:** {note.strip()}"
+
+    await add_message(
+        pool,
+        resolved["conversation_id"],
+        "assistant",
+        final_text,
+        citations=[],
+        workflow_trace=[
+            {
+                "heading": "HR Approval (HITL)",
+                "text": f"HR {new_status} the request via email.",
+            }
+        ],
+    )
+
+    safe_email = html.escape(resolved["employee_email"])
+    safe_question = html.escape(resolved["question"])
+    badge_color = "#16a34a" if new_status == "approved" else "#dc2626"
+    status_label = "APPROVED" if new_status == "approved" else "REJECTED"
+
+    return HTMLResponse(
+        f"""<!DOCTYPE html>
+<html>
+<head><title>OpsAssist AI - HR Decision Recorded</title></head>
+<body style="font-family:Segoe UI,Arial,sans-serif;background:#f8fafc;padding:40px;color:#0f172a;">
+  <div style="max-width:560px;margin:0 auto;background:#fff;border:1px solid #e2e8f0;border-radius:12px;padding:28px;">
+    <span style="display:inline-block;background:{badge_color};color:#fff;font-weight:700;padding:4px 12px;border-radius:999px;font-size:13px;">
+      {status_label}
+    </span>
+    <h2 style="margin-top:16px;">HR Decision Recorded</h2>
+    <p><strong>Employee:</strong> {safe_email}</p>
+    <p><strong>Request:</strong> {safe_question}</p>
+    <p style="color:#475569;font-size:14px;margin-top:20px;">
+      The employee's OpsAssist AI chat session has been updated with your decision. You may close this tab.
+    </p>
+  </div>
+</body>
+</html>""",
+        status_code=200,
+    )
 
 
 @app.post("/api/upload")

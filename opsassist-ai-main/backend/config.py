@@ -22,6 +22,12 @@ JWT_SECRET_KEY = os.getenv("JWT_SECRET_KEY")
 JWT_ALGORITHM = "HS256"
 JWT_EXPIRE_HOURS = int(os.getenv("JWT_EXPIRE_HOURS", "24"))
 
+# HITL HR Email Escalation (Resend)
+RESEND_API_KEY = os.getenv("RESEND_API_KEY", "").strip()
+RESEND_FROM = os.getenv("RESEND_FROM", "OpsAssist AI <onboarding@resend.dev>").strip()
+HR_EMAIL = os.getenv("HR_EMAIL", "").strip()
+BACKEND_PUBLIC_URL = os.getenv("BACKEND_PUBLIC_URL", "http://127.0.0.1:8000").strip().rstrip("/")
+
 TAVILY_API_KEY = os.getenv("TAVILY_API_KEY")
 
 EMBED_MODEL = os.getenv("EMBED_MODEL", "gemini-embedding-001")  # 384-dim vectors via Gemini API
